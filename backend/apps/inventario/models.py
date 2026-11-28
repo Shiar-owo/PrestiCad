@@ -33,9 +33,9 @@ DEFAULT_DEDUCCION_DANO_PARCIAL = 30
 DEFAULT_DEDUCCION_DANO_TOTAL = 60
 
 # Rango de los puntos de reputación por objeto (RN06). Misma magnitud que el
-# rango de `Usuario.reputacion_puntaje` (-500 a 500).
+# rango de `Usuario.reputacion_puntaje` (-350 a 350).
 PUNTOS_MINIMO = 0
-PUNTOS_MAXIMO = 500
+PUNTOS_MAXIMO = 350
 
 
 def ruta_foto(instance, filename):

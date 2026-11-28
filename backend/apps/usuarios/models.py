@@ -114,7 +114,7 @@ class Usuario(models.Model):
 
     reputacion_puntaje = models.IntegerField(
         default=0,
-        validators=[MinValueValidator(-500), MaxValueValidator(500)],
+        validators=[MinValueValidator(-350), MaxValueValidator(350)],
         verbose_name="Puntaje de reputación",
     )
     reputacion_tier = models.CharField(

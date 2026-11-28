@@ -1,4 +1,5 @@
 """Tests del módulo inventario."""
+from decimal import Decimal
 import json
 import os
 import tempfile
@@ -32,10 +33,12 @@ from apps.inventario.services import (
     MaterialNoEncontradoError,
     actualizar_material,
     buscar_materiales,
+    calcular_puntos_sugeridos_por_precio,
     cambiar_estado_material,
     listar_materiales,
     normalizar_codigo,
     obtener_material,
+    obtener_rango_precio_reputacion,
     parametros_reputacion_por_defecto,
     registrar_material,
 )
@@ -2339,3 +2342,177 @@ class InstanciaMaterialAPITestCase(ConMediaTemporal, APITestCase):
         self.assertEqual(len(item["instancias"]), 2)
         self.assertEqual(item["resumen_instancias"]["total"], 2)
         self.assertEqual(item["resumen_instancias"]["disponible"], 2)
+
+
+class CalculoPuntosPorRangoPrecioTestCase(EscenariosDeMaterialApi):
+    """Cálculo sugerido de puntos de reputación según rangos de precio (PRTCAD-233)."""
+
+    def test_rangos_y_fronteras_de_precio_devuelven_puntos_esperados(self):
+        casos = [
+            (Decimal("0.00"), "economico", (10, 5, 15, 30)),
+            (Decimal("50.00"), "economico", (10, 5, 15, 30)),
+            (Decimal("50.01"), "medio", (15, 10, 30, 60)),
+            (Decimal("200.00"), "medio", (15, 10, 30, 60)),
+            (Decimal("200.01"), "alto", (20, 15, 45, 90)),
+            (Decimal("500.00"), "alto", (20, 15, 45, 90)),
+            (Decimal("500.01"), "muy_alto", (25, 20, 65, 130)),
+            (Decimal("1500.00"), "muy_alto", (25, 20, 65, 130)),
+            (Decimal("1500.01"), "critico", (30, 25, 90, 180)),
+            (Decimal("4200.00"), "critico", (30, 25, 90, 180)),
+        ]
+        for precio, codigo, (bonif, tard, parcial, total) in casos:
+            with self.subTest(precio=precio):
+                rango = obtener_rango_precio_reputacion(precio)
+                self.assertIsNotNone(rango)
+                self.assertEqual(rango["codigo"], codigo)
+                self.assertEqual(
+                    calcular_puntos_sugeridos_por_precio(precio),
+                    {
+                        "bonificacion_tiempo": bonif,
+                        "deduccion_tardanza": tard,
+                        "deduccion_dano_parcial": parcial,
+                        "deduccion_dano_total": total,
+                    },
+                )
+
+        for invalido in (None, "", Decimal("-0.01"), -10, "no-numero", True, False):
+            with self.subTest(invalido=invalido):
+                self.assertIsNone(obtener_rango_precio_reputacion(invalido))
+                self.assertIsNone(calcular_puntos_sugeridos_por_precio(invalido))
+
+    def test_registrar_material_con_precio_aplica_sugerencia_del_rango(self):
+        casos = [
+            ("PREC-01", Decimal("35.00"), False, "estandar", (10, 5, 15, 30)),
+            ("PREC-02", Decimal("180.00"), False, "estandar", (15, 10, 30, 60)),
+            ("PREC-03", Decimal("350.00"), True, "avanzado", (20, 15, 45, 90)),
+            ("PREC-04", Decimal("1200.00"), True, "avanzado", (25, 20, 65, 130)),
+            ("PREC-05", Decimal("2500.00"), True, "avanzado", (30, 25, 90, 180)),
+        ]
+        for codigo, precio, alto_valor, tier, (bonif, tard, parcial, total) in casos:
+            with self.subTest(codigo=codigo, precio=precio):
+                material = registrar_material(
+                    nombre=f"Material {codigo}",
+                    codigo_material=codigo,
+                    tipo="equipo",
+                    precio=precio,
+                )
+                self.assertEqual(material.es_alto_valor, alto_valor)
+                self.assertEqual(material.tier_minimo_requerido, tier)
+                self.assertEqual(material.bonificacion_tiempo, bonif)
+                self.assertEqual(material.deduccion_tardanza, tard)
+                self.assertEqual(material.deduccion_dano_parcial, parcial)
+                self.assertEqual(material.deduccion_dano_total, total)
+
+    def test_registrar_material_con_precio_respeta_puntos_personalizados(self):
+        material = registrar_material(
+            nombre="Gafas VR Pro",
+            codigo_material="PREC-PERS-01",
+            tipo="equipo",
+            precio=Decimal("1200.00"),
+            bonificacion_tiempo=40,
+            deduccion_dano_total=200,
+        )
+
+        self.assertEqual(material.bonificacion_tiempo, 40)
+        self.assertEqual(material.deduccion_tardanza, 20)
+        self.assertEqual(material.deduccion_dano_parcial, 65)
+        self.assertEqual(material.deduccion_dano_total, 200)
+
+    def test_actualizar_precio_recalcula_puntos_omitidos_y_respeta_explicitos(self):
+        material = registrar_material(
+            nombre="Adaptador",
+            codigo_material="PREC-UPD-01",
+            tipo="objeto",
+            precio=Decimal("40.00"),
+        )
+        self.assertEqual(
+            (
+                material.bonificacion_tiempo,
+                material.deduccion_tardanza,
+                material.deduccion_dano_parcial,
+                material.deduccion_dano_total,
+            ),
+            (10, 5, 15, 30),
+        )
+
+        material = actualizar_material(material.id, precio=Decimal("600.00"))
+        self.assertTrue(material.es_alto_valor)
+        self.assertEqual(material.tier_minimo_requerido, "avanzado")
+        self.assertEqual(
+            (
+                material.bonificacion_tiempo,
+                material.deduccion_tardanza,
+                material.deduccion_dano_parcial,
+                material.deduccion_dano_total,
+            ),
+            (25, 20, 65, 130),
+        )
+
+        material = actualizar_material(
+            material.id,
+            precio=Decimal("2000.00"),
+            bonificacion_tiempo=50,
+        )
+        self.assertEqual(
+            (
+                material.bonificacion_tiempo,
+                material.deduccion_tardanza,
+                material.deduccion_dano_parcial,
+                material.deduccion_dano_total,
+            ),
+            (50, 25, 90, 180),
+        )
+
+    def test_cambiar_tier_en_material_con_precio_no_sobrescribe_puntos_del_precio(self):
+        material = registrar_material(
+            nombre="Libro bolsillo",
+            codigo_material="PREC-TIER-01",
+            tipo="libro",
+            precio=Decimal("40.00"),
+            tier_minimo_requerido="restringido",
+        )
+        self.assertEqual(material.bonificacion_tiempo, 10)
+        self.assertEqual(material.deduccion_tardanza, 5)
+
+        actualizado = actualizar_material(material.id, tier_minimo_requerido="estandar")
+        self.assertEqual(actualizado.tier_minimo_requerido, "estandar")
+        self.assertEqual(actualizado.bonificacion_tiempo, 10)
+        self.assertEqual(actualizado.deduccion_tardanza, 5)
+        self.assertEqual(actualizado.deduccion_dano_parcial, 15)
+        self.assertEqual(actualizado.deduccion_dano_total, 30)
+
+    def test_api_post_con_precio_aplica_sugerencia_y_permite_sobrescribir(self):
+        self._autenticar("gestor.precio.sugerido@unsa.edu.pe", "gestor")
+
+        resp_sugerido = self.client.post(
+            self.LIST_URL,
+            self._payload_valido(
+                codigo_material="API-PREC-01",
+                precio="350.00",
+            ),
+            format="json",
+        )
+        self.assertEqual(resp_sugerido.status_code, 201, resp_sugerido.content)
+        datos = resp_sugerido.json()
+        self.assertTrue(datos["es_alto_valor"])
+        self.assertEqual(datos["tier_minimo_requerido"], "avanzado")
+        self.assertEqual(datos["bonificacion_tiempo"], 20)
+        self.assertEqual(datos["deduccion_tardanza"], 15)
+        self.assertEqual(datos["deduccion_dano_parcial"], 45)
+        self.assertEqual(datos["deduccion_dano_total"], 90)
+
+        resp_custom = self.client.post(
+            self.LIST_URL,
+            self._payload_valido(
+                codigo_material="API-PREC-02",
+                precio="350.00",
+                bonificacion_tiempo=35,
+            ),
+            format="json",
+        )
+        self.assertEqual(resp_custom.status_code, 201, resp_custom.content)
+        datos_custom = resp_custom.json()
+        self.assertEqual(datos_custom["bonificacion_tiempo"], 35)
+        self.assertEqual(datos_custom["deduccion_tardanza"], 15)
+        self.assertEqual(datos_custom["deduccion_dano_parcial"], 45)
+        self.assertEqual(datos_custom["deduccion_dano_total"], 90)

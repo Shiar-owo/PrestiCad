@@ -182,8 +182,8 @@ package "  Reputación y Confianza  " <<Subdomain Reputación>> as SD2 {
 
     class PuntajeReputacion <<Value Object>> {
       __ Constantes __
-      {static} RANGO_MIN = -500
-      {static} RANGO_MAX = 500
+      {static} RANGO_MIN = -350
+      {static} RANGO_MAX = 350
       {static} INICIAL = 0
       __ Estado __
       valor : Integer
@@ -195,9 +195,9 @@ package "  Reputación y Confianza  " <<Subdomain Reputación>> as SD2 {
 
     class Tier <<Value Object>> {
       __ Niveles __
-      AVANZADO [201..500]
+      AVANZADO [201..350]
       ESTANDAR [-50..200]
-      RESTRINGIDO [-500..-51]
+      RESTRINGIDO [-350..-51]
       __ Estado __
       nivel : Enum
       rangoMin : Integer
@@ -636,13 +636,13 @@ PerfilDeReputacion "1" --> "1" Usuario
 
 note top of SD1
   <b>RN03 - Reputación y Tiers</b>
-  Rango: [-500, 500] | Inicio: 0
+  Rango: [-350, 350] | Inicio: 0
   ─────────────────────────────
-  ● Avanzado [201..500]
+  ● Avanzado [201..350]
     Acceso total, prioridad, prórrogas
   ● Estándar [-50..200]
     Libros y equipos estándar
-  ● Restringido [-500..-51]
+  ● Restringido [-350..-51]
     Solo materiales básicos
   ─────────────────────────────
   <i>Excepción Académica:</i>

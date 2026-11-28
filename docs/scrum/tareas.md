@@ -197,7 +197,7 @@
 
 | # | Tarea | Tipo |
 |---|-------|------|
-| T12.01 | Implementar servicio de reputación con rango [-500, 500] | Backend |
+| T12.01 | Implementar servicio de reputación con rango [-350, 350] | Backend |
 | T12.02 | Implementar cálculo automático de Tier según puntaje (Avanzado/Estándar/Restringido) | Backend |
 | T12.03 | Implementar clamping de puntos (no salir del rango) | Backend |
 | T12.04 | Crear endpoint `GET /api/usuarios/{id}/reputacion` | Backend |

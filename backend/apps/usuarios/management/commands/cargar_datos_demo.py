@@ -27,12 +27,12 @@ USUARIOS = (
     {
         "email": "prestatario.estandar@presticad.test", "nombre": "Josué",
         "apellido": "Rodríguez", "dni": "70000004", "tipo": "alumno",
-        "rol": "prestatario", "puntaje": 45, "tier": "estandar",
+        "rol": "prestatario", "puntaje": 190, "tier": "estandar",
     },
     {
         "email": "prestatario.restringido@presticad.test", "nombre": "Melissa",
         "apellido": "Retamozo", "dni": "70000005", "tipo": "alumno",
-        "rol": "prestatario", "puntaje": -120, "tier": "restringido",
+        "rol": "prestatario", "puntaje": -60, "tier": "restringido",
     },
     {
         "email": "administrador@presticad.test", "nombre": "Prueba",
@@ -258,6 +258,7 @@ class Command(BaseCommand):
 
     def _cargar_inventario(self):
         from apps.inventario.services import (
+            calcular_puntos_sugeridos_por_precio,
             obtener_tiempo_maximo_por_defecto_tier,
             parametros_reputacion_por_defecto,
         )
@@ -271,7 +272,9 @@ class Command(BaseCommand):
             datos.pop("estado_fisico", None)
             ejemplares = datos.pop("ejemplares")
             tier_material = datos.get("tier_minimo_requerido", "estandar")
-            for campo_rep, valor_rep in defaults_reputacion.get(tier_material, {}).items():
+            puntos_sugeridos = calcular_puntos_sugeridos_por_precio(datos.get("precio"))
+            puntos_base = puntos_sugeridos or defaults_reputacion.get(tier_material, {})
+            for campo_rep, valor_rep in puntos_base.items():
                 datos.setdefault(campo_rep, valor_rep)
             datos.setdefault(
                 "tiempo_maximo_prestamo",
@@ -416,8 +419,8 @@ class Command(BaseCommand):
                 }],
                 "resultado": {
                     "tipo": "dano_parcial", "dias_tardanza": 2,
-                    "delta_reputacion": -50, "reputacion_antes": -70,
-                    "reputacion_despues": -120, "tier_antes": "restringido",
+                    "delta_reputacion": -50, "reputacion_antes": -10,
+                    "reputacion_despues": -60, "tier_antes": "estandar",
                     "tier_despues": "restringido",
                 },
             },

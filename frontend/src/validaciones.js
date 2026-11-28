@@ -131,8 +131,8 @@ export function validarPuntosReputacion(valor) {
     return 'Ingresa un número entero.'
   }
 
-  if (numero < 0 || numero > 500) {
-    return 'Ingresa un valor entre 0 y 500 puntos.'
+  if (numero < 0 || numero > 350) {
+    return 'Ingresa un valor entre 0 y 350 puntos.'
   }
 
   return ''

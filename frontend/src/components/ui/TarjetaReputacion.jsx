@@ -13,7 +13,7 @@ export const CONFIG_TIER = {
     colorPuntaje: 'text-emerald-700 dark:text-emerald-300',
     colorIcono: 'text-emerald-600 dark:text-emerald-400',
     descripcion: 'Acceso total al catálogo, incluidos equipos de alto valor (con garantía según RN05).',
-    rango: '201 a 500 puntos',
+    rango: '201 a 350 puntos',
   },
   estandar: {
     nombre: 'Estándar',
@@ -39,7 +39,7 @@ export const CONFIG_TIER = {
     colorPuntaje: 'text-amber-700 dark:text-amber-300',
     colorIcono: 'text-amber-600 dark:text-amber-400',
     descripcion: 'Acceso a materiales básicos; equipos superiores requieren solicitud excepcional con garantía.',
-    rango: '-500 a -51 puntos',
+    rango: '-350 a -51 puntos',
   },
 }
 
@@ -51,8 +51,8 @@ export const TOPES_SEMANALES_DEFAULT = {
 
 export function calcularPorcentajeBarra(puntaje) {
   const p = typeof puntaje === 'number' ? puntaje : 0
-  const normalizado = Math.max(-500, Math.min(500, p))
-  return Math.round(((normalizado + 500) / 1000) * 100)
+  const normalizado = Math.max(-350, Math.min(350, p))
+  return Math.round(((normalizado + 350) / 700) * 100)
 }
 
 function TarjetaReputacion({
@@ -186,9 +186,9 @@ function TarjetaReputacion({
       {/* Barra de progreso visual de reputación */}
       <div className="mt-4 pt-3 border-t border-borde/40">
         <div className="flex items-center justify-between text-xs font-semibold text-texto-suave">
-          <span>Restringido (-500)</span>
+          <span>Restringido (-350)</span>
           <span>Estándar (0)</span>
-          <span>Avanzado (+500)</span>
+          <span>Avanzado (+350)</span>
         </div>
         <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-superficie-alta/80 dark:bg-superficie-alta">
           <div

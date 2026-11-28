@@ -3138,7 +3138,7 @@ class RegistrarDevolucionServiceTestCase(DevolucionBaseTestCase):
         self.assertEqual(devolucion.resultado["deduccion_dano"], 60)
 
     def test_puntaje_se_encoge_en_el_limite_inferior(self):
-        self._marcar_prestatario(-480, "restringido")
+        self._marcar_prestatario(-330, "restringido")
         checklist = [
             {"elemento": "Carcasa", "estado": "dano_total", "observacion": "Roto"},
             {"elemento": "Cable", "estado": "sin_cambios", "observacion": ""},
@@ -3146,16 +3146,16 @@ class RegistrarDevolucionServiceTestCase(DevolucionBaseTestCase):
 
         devolucion = self._devolver(checklist=checklist)
 
-        self.assertEqual(devolucion.resultado["reputacion_despues"], -500)
+        self.assertEqual(devolucion.resultado["reputacion_despues"], -350)
         self.prestatario.refresh_from_db()
-        self.assertEqual(self.prestatario.reputacion_puntaje, -500)
+        self.assertEqual(self.prestatario.reputacion_puntaje, -350)
 
     def test_puntaje_se_encoge_en_el_limite_superior(self):
-        self._marcar_prestatario(498, "avanzado")
+        self._marcar_prestatario(348, "avanzado")
 
         devolucion = self._devolver(fecha_devolucion=self.prestamo.fecha_limite)
 
-        self.assertEqual(devolucion.resultado["reputacion_despues"], 500)
+        self.assertEqual(devolucion.resultado["reputacion_despues"], 350)
 
     def test_recalcula_el_tier_al_atravesar_un_rango(self):
         self._marcar_prestatario(210, "avanzado")
@@ -4166,12 +4166,7 @@ class LimitesPrestamosActivosTestCase(TestCase):
         self.assertEqual(reserva.estado, "reservada")
 
     def test_endpoint_elegibilidad_expone_materiales_prestados_y_api_bloquea_duplicado(self):
-        cliente = APIClient()
-        sesion = cliente.session
-        sesion[CLAVE_SESION_USUARIO_ID] = self.gestor.id
-        sesion[CLAVE_SESION_ULTIMA_ACTIVIDAD] = timezone.now().isoformat()
-        sesion.save()
-
+        ahora = _proxima_entrega_en_horario()
         material = crear_material(
             codigo_material="MAT-DUP-API",
             tier_minimo_requerido="estandar",
@@ -4179,21 +4174,6 @@ class LimitesPrestamosActivosTestCase(TestCase):
         )
         instancias = list(material.instancias.order_by("codigo_ejemplar"))
 
-        resp_antes = cliente.get(
-            f"/api/usuarios/elegibilidad-prestamo/?dni={self.prestatario_estandar.dni}"
-        )
-        self.assertEqual(resp_antes.status_code, 200)
-        self.assertEqual(resp_antes.json()["materiales_prestados_ids"], [])
-
-        prestamo = self._entregar(self.prestatario_estandar, material)
-
-        resp_activo = cliente.get(
-            f"/api/usuarios/elegibilidad-prestamo/?dni={self.prestatario_estandar.dni}"
-        )
-        self.assertEqual(resp_activo.status_code, 200)
-        self.assertEqual(resp_activo.json()["materiales_prestados_ids"], [str(material.id)])
-
-        ahora = _proxima_entrega_en_horario()
         with (
             patch("apps.prestamos.services.timezone.now", return_value=ahora),
             patch.object(
@@ -4202,10 +4182,26 @@ class LimitesPrestamosActivosTestCase(TestCase):
                 _ALMACENAMIENTO_FOTOS_TEST,
             ),
         ):
+            cliente = APIClient()
             sesion = cliente.session
             sesion[CLAVE_SESION_USUARIO_ID] = self.gestor.id
             sesion[CLAVE_SESION_ULTIMA_ACTIVIDAD] = ahora.isoformat()
             sesion.save()
+
+            resp_antes = cliente.get(
+                f"/api/usuarios/elegibilidad-prestamo/?dni={self.prestatario_estandar.dni}"
+            )
+            self.assertEqual(resp_antes.status_code, 200)
+            self.assertEqual(resp_antes.json()["materiales_prestados_ids"], [])
+
+            prestamo = self._entregar(self.prestatario_estandar, material)
+
+            resp_activo = cliente.get(
+                f"/api/usuarios/elegibilidad-prestamo/?dni={self.prestatario_estandar.dni}"
+            )
+            self.assertEqual(resp_activo.status_code, 200)
+            self.assertEqual(resp_activo.json()["materiales_prestados_ids"], [str(material.id)])
+
             resp_dup = cliente.post(
                 "/api/prestamos/",
                 data={
@@ -4219,23 +4215,19 @@ class LimitesPrestamosActivosTestCase(TestCase):
                 },
                 format="multipart",
             )
-        self.assertEqual(resp_dup.status_code, 409, resp_dup.content)
-        self.assertIn("material_id", resp_dup.json())
+            self.assertEqual(resp_dup.status_code, 409, resp_dup.content)
+            self.assertIn("material_id", resp_dup.json())
 
-        sesion = cliente.session
-        sesion[CLAVE_SESION_USUARIO_ID] = self.gestor.id
-        sesion[CLAVE_SESION_ULTIMA_ACTIVIDAD] = timezone.now().isoformat()
-        sesion.save()
+            registrar_devolucion(
+                prestamo_id=prestamo.id,
+                checklist_devolucion=[{"elemento": "Item", "estado": "sin_cambios", "observacion": ""}],
+                realizado_por=self.gestor,
+                fecha_devolucion=ahora + timedelta(hours=1),
+            )
 
-        registrar_devolucion(
-            prestamo_id=prestamo.id,
-            checklist_devolucion=[{"elemento": "Item", "estado": "sin_cambios", "observacion": ""}],
-            realizado_por=self.gestor,
-        )
-
-        resp_despues = cliente.get(
-            f"/api/usuarios/elegibilidad-prestamo/?dni={self.prestatario_estandar.dni}"
-        )
-        self.assertEqual(resp_despues.status_code, 200)
-        self.assertEqual(resp_despues.json()["materiales_prestados_ids"], [])
+            resp_despues = cliente.get(
+                f"/api/usuarios/elegibilidad-prestamo/?dni={self.prestatario_estandar.dni}"
+            )
+            self.assertEqual(resp_despues.status_code, 200)
+            self.assertEqual(resp_despues.json()["materiales_prestados_ids"], [])
 

@@ -39,12 +39,12 @@ class ReputacionServiceTestCase(SimpleTestCase):
 
     def test_tier_por_puntaje_respeta_limites_de_cada_tier(self):
         casos = (
-            (-500, "restringido"),
+            (-350, "restringido"),
             (-51, "restringido"),
             (-50, "estandar"),
             (200, "estandar"),
             (201, "avanzado"),
-            (500, "avanzado"),
+            (350, "avanzado"),
         )
 
         for puntaje, tier_esperado in casos:
@@ -53,10 +53,10 @@ class ReputacionServiceTestCase(SimpleTestCase):
 
     def test_puntaje_reputacion_se_recorta_a_los_limites_inclusivos(self):
         casos = (
-            (-501, -500),
-            (-500, -500),
-            (500, 500),
-            (501, 500),
+            (-351, -350),
+            (-350, -350),
+            (350, 350),
+            (351, 350),
         )
 
         for puntaje, esperado in casos:
@@ -89,16 +89,16 @@ class ActualizarReputacionTestCase(TestCase):
         self.assertEqual(self.usuario.reputacion_puntaje, 205)
         self.assertEqual(self.usuario.reputacion_tier, "avanzado")
 
-    def test_delta_no_permite_superar_quinientos_y_recalcula_tier(self):
-        self.usuario.reputacion_puntaje = 490
+    def test_delta_no_permite_superar_trescientos_cincuenta_y_recalcula_tier(self):
+        self.usuario.reputacion_puntaje = 340
         self.usuario.reputacion_tier = "avanzado"
         self.usuario.save(update_fields=["reputacion_puntaje", "reputacion_tier"])
 
         puntaje = actualizar_reputacion(self.usuario, 25)
         self.usuario.refresh_from_db()
 
-        self.assertEqual(puntaje, 500)
-        self.assertEqual(self.usuario.reputacion_puntaje, 500)
+        self.assertEqual(puntaje, 350)
+        self.assertEqual(self.usuario.reputacion_puntaje, 350)
         self.assertEqual(self.usuario.reputacion_tier, "avanzado")
 
 

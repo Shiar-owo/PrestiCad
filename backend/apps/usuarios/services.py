@@ -14,15 +14,15 @@ MINUTOS_BLOQUEO_CUENTA = 15
 
 # Rango del puntaje de reputación (RN03). El clamp vive aquí para que la
 # devolución (HU11) y la gestión de reputación (HU12) compartan fuente.
-PUNTOS_MINIMO_REPUTACION = -500
-PUNTOS_MAXIMO_REPUTACION = 500
+PUNTOS_MINIMO_REPUTACION = -350
+PUNTOS_MAXIMO_REPUTACION = 350
 
-# Rangos de Tier por puntaje (RN03): avanzado 201..500, estándar -50..200,
-# restringido -500..-51. Cubren el rango completo de puntaje.
+# Rangos de Tier por puntaje (RN03): avanzado 201..350, estándar -50..200,
+# restringido -350..-51. Cubren el rango completo de puntaje.
 RANGOS_TIER = (
-    ("avanzado", 201, 500),
+    ("avanzado", 201, 350),
     ("estandar", -50, 200),
-    ("restringido", -500, -51),
+    ("restringido", -350, -51),
 )
 
 
@@ -328,7 +328,7 @@ def actualizar_perfil(
 
 
 def puntaje_reputacion_ajustado(puntaje):
-    """Recorta un puntaje al rango válido [-500, 500] (RN03)."""
+    """Recorta un puntaje al rango válido [-350, 350] (RN03)."""
     return max(PUNTOS_MINIMO_REPUTACION, min(PUNTOS_MAXIMO_REPUTACION, puntaje))
 
 

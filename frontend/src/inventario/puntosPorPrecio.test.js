@@ -36,11 +36,11 @@ describe('cálculo sugerido de puntos por rango de precios (PRTCAD-233)', () => 
     },
   )
 
-  it('mantiene progresión creciente y valores dentro de [0, 500] en todos los rangos', () => {
+  it('mantiene progresión creciente y valores dentro de [0, 350] en todos los rangos', () => {
     for (let i = 0; i < RANGOS_PRECIO_PUNTOS.length; i += 1) {
       const actual = RANGOS_PRECIO_PUNTOS[i]
       expect(actual.bonificacion_tiempo).toBeGreaterThanOrEqual(0)
-      expect(actual.deduccion_dano_total).toBeLessThanOrEqual(500)
+      expect(actual.deduccion_dano_total).toBeLessThanOrEqual(350)
       expect(actual.deduccion_dano_total).toBeGreaterThan(actual.deduccion_dano_parcial)
       if (i > 0) {
         const previo = RANGOS_PRECIO_PUNTOS[i - 1]

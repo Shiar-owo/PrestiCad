@@ -1247,7 +1247,7 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
           <EncabezadoSeccion>Parámetros de reputación</EncabezadoSeccion>
 
           <p className="text-xs text-texto-suave">
-            Los puntos se calculan automáticamente como sugerencia según el rango de precios del material, pero puedes ajustarlos manualmente (de 0 a 500). Si dejas un campo en blanco, el sistema aplicará el valor sugerido.
+            Los puntos se calculan automáticamente como sugerencia según el rango de precios del material, pero puedes ajustarlos manualmente (de 0 a 350). Si dejas un campo en blanco, el sistema aplicará el valor sugerido.
           </p>
 
           <div
@@ -1400,7 +1400,7 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
                 etiqueta={`${etiqueta} (opcional)`}
                 tipo="number"
                 min="0"
-                max="500"
+                max="350"
                 step="1"
                 valor={datos[campo]}
                 onCambio={(evento) => actualizar(campo, evento.target.value)}

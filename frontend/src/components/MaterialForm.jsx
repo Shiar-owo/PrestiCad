@@ -36,6 +36,14 @@ import {
   validarCostoMaterial,
   validarCostosMaterial,
 } from '../inventario/validacionCostosMaterial'
+import {
+  CAMPOS_PUNTOS_REPUTACION,
+  RANGOS_PRECIO_PUNTOS,
+  calcularPuntosSugeridosPorPrecio,
+  coincidenPuntosConSugerencia,
+  formatearRangoPrecio,
+  obtenerRangoPrecio,
+} from '../inventario/puntosPorPrecio'
 import Campo from './ui/Campo'
 import Boton from './ui/Boton'
 import Tarjeta from './ui/Tarjeta'
@@ -43,35 +51,14 @@ import ErrorAlerta from './ui/ErrorAlerta'
 import AgregarEjemplaresMaterial from './AgregarEjemplaresMaterial'
 import EditorInstanciasMaterial from './EditorInstanciasMaterial'
 
-// Parámetros de reputación en puntos: si se blanks, el backend aplica los
-// valores por defecto configurados (HU04 criterio 3).
+// Parámetros de reputación en puntos: se sugieren a partir del rango de precio
+// del material (PRTCAD-233) y siguen siendo editables manualmente (HU04 criterio 3).
 const CAMPOS_PUNTOS = [
   { campo: 'bonificacion_tiempo', etiqueta: 'Bonificación por tiempo' },
   { campo: 'deduccion_tardanza', etiqueta: 'Deducción por tardanza' },
   { campo: 'deduccion_dano_parcial', etiqueta: 'Deducción por daño parcial' },
   { campo: 'deduccion_dano_total', etiqueta: 'Deducción por daño total' },
 ]
-
-const DEFAULTS_REPUTACION_POR_TIER = {
-  avanzado: {
-    bonificacion_tiempo: '20',
-    deduccion_tardanza: '5',
-    deduccion_dano_parcial: '20',
-    deduccion_dano_total: '40',
-  },
-  estandar: {
-    bonificacion_tiempo: '15',
-    deduccion_tardanza: '10',
-    deduccion_dano_parcial: '30',
-    deduccion_dano_total: '60',
-  },
-  restringido: {
-    bonificacion_tiempo: '10',
-    deduccion_tardanza: '15',
-    deduccion_dano_parcial: '40',
-    deduccion_dano_total: '80',
-  },
-}
 
 const OPCIONES_ESTADO_INICIAL_EJEMPLAR = [
   { valor: 'disponible', etiqueta: 'Disponible' },
@@ -263,6 +250,11 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
   const [reposicionVinculadaAlPrecio, setReposicionVinculadaAlPrecio] = useState(() =>
     !material || material.costo_reposicion == null || Number(material.costo_reposicion) === Number(material.precio),
   )
+  const [puntosVinculadosAlPrecio, setPuntosVinculadosAlPrecio] = useState(() => {
+    if (!material) return true
+    const sugerenciaInicial = calcularPuntosSugeridosPorPrecio(material.precio)
+    return coincidenPuntosConSugerencia(material, sugerenciaInicial)
+  })
   const [ejemplares, setEjemplares] = useState(() =>
     material ? [] : crearEjemplares(1, () => `ejemplar-${++contadorIds.current}`),
   )
@@ -343,6 +335,26 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
     if (cantidadValida) redimensionarFilas(cantidad)
   }
 
+  const rangoPrecioActual = obtenerRangoPrecio(datos.precio)
+  const puntosSugeridosActuales = calcularPuntosSugeridosPorPrecio(datos.precio)
+  const puntosCoincidenConPrecio = coincidenPuntosConSugerencia(datos, puntosSugeridosActuales)
+
+  function aplicarPuntosSugeridos() {
+    if (!puntosSugeridosActuales) return
+    setDatos((previos) => ({
+      ...previos,
+      ...puntosSugeridosActuales,
+    }))
+    setErrores((previos) => ({
+      ...previos,
+      bonificacion_tiempo: '',
+      deduccion_tardanza: '',
+      deduccion_dano_parcial: '',
+      deduccion_dano_total: '',
+    }))
+    setPuntosVinculadosAlPrecio(true)
+  }
+
   function actualizar(campo, valor) {
     if (campo === 'precio') {
       const antesEsAltoValor = Number(datos.precio) > UMBRAL_PRECIO_ALTO_VALOR
@@ -356,6 +368,7 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
           ? (tierPrevioAAltoValor.current || 'estandar')
           : datos.tier_minimo_requerido
       if (antesEsAltoValor && !ahoraEsAltoValor) tierPrevioAAltoValor.current = null
+      const sugeridosPrecio = calcularPuntosSugeridosPorPrecio(valor)
       if (reposicionVinculadaAlPrecio) {
         setErrores((previos) => ({
           ...previos,
@@ -370,9 +383,7 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
           ...previos,
           precio: valor,
           tier_minimo_requerido: tierAutomatico,
-          ...(cambioTier && DEFAULTS_REPUTACION_POR_TIER[tierAutomatico]
-            ? DEFAULTS_REPUTACION_POR_TIER[tierAutomatico]
-            : {}),
+          ...(puntosVinculadosAlPrecio && sugeridosPrecio ? sugeridosPrecio : {}),
           ...(cambioTier && !previos.tiempo_maximo_personalizado
             ? {
               tiempo_maximo_dias: String(Math.floor(defaultTiempoTier.minutos / 1440)),
@@ -386,6 +397,9 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
       })
       return
     }
+    if (CAMPOS_PUNTOS_REPUTACION.includes(campo)) {
+      setPuntosVinculadosAlPrecio(false)
+    }
     if (campo === 'costo_reposicion') {
       setReposicionVinculadaAlPrecio(false)
     }
@@ -395,14 +409,13 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
         [campo]: validarCostoMaterial(valor),
       }))
     }
-    if (campo === 'tier_minimo_requerido' && DEFAULTS_REPUTACION_POR_TIER[valor]) {
+    if (campo === 'tier_minimo_requerido') {
       setDatos((previos) => {
         const defaultTiempoTier =
           TIEMPO_MAXIMO_DEFAULT_POR_TIER[valor] || TIEMPO_MAXIMO_DEFAULT_POR_TIER.estandar
         return {
           ...previos,
           tier_minimo_requerido: valor,
-          ...DEFAULTS_REPUTACION_POR_TIER[valor],
           ...(!previos.tiempo_maximo_personalizado
             ? {
               tiempo_maximo_dias: String(Math.floor(defaultTiempoTier.minutos / 1440)),
@@ -1039,7 +1052,7 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
             onCambio={(evento) => actualizar('precio', evento.target.value)}
             error={errores.precio}
             requerido
-            ayuda={`Los materiales con precio mayor a S/ ${UMBRAL_PRECIO_ALTO_VALOR} se clasifican automáticamente como Alto valor.`}
+            ayuda={`Los materiales con precio mayor a S/ ${UMBRAL_PRECIO_ALTO_VALOR} se clasifican automáticamente como Alto valor. Además, el precio calcula automáticamente los puntos sugeridos de reputación según su rango.`}
           />
 
           <EncabezadoSeccion>Ficha técnica</EncabezadoSeccion>
@@ -1234,9 +1247,96 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
           <EncabezadoSeccion>Parámetros de reputación</EncabezadoSeccion>
 
           <p className="text-xs text-texto-suave">
-            Los parámetros en blanco usan los valores por defecto del sistema. Los puntos
-            van de 0 a 500.
+            Los puntos se calculan automáticamente como sugerencia según el rango de precios del material, pero puedes ajustarlos manualmente (de 0 a 500). Si dejas un campo en blanco, el sistema aplicará el valor sugerido.
           </p>
+
+          <div
+            className="rounded-xl border border-borde bg-superficie-alta/40 p-3.5 text-xs space-y-2.5"
+            role="status"
+            aria-live="polite"
+          >
+            {rangoPrecioActual ? (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-texto">
+                      Rango de precio: {rangoPrecioActual.etiqueta} ({formatearRangoPrecio(rangoPrecioActual)})
+                    </span>
+                    <span
+                      className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                        puntosCoincidenConPrecio
+                          ? 'border-emerald-300 bg-emerald-100 text-emerald-800 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : 'border-amber-300 bg-amber-100 text-amber-900 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                      }`}
+                    >
+                      {puntosCoincidenConPrecio ? 'Sugerencia aplicada' : 'Personalizados'}
+                    </span>
+                  </div>
+                  {!puntosCoincidenConPrecio && (
+                    <Boton
+                      tipo="button"
+                      variante="secundario"
+                      tamanio="pequeno"
+                      onClick={aplicarPuntosSugeridos}
+                    >
+                      Aplicar puntos sugeridos
+                    </Boton>
+                  )}
+                </div>
+                <p className="text-texto-suave">
+                  Sugerencia para este rango:{' '}
+                  <strong className="text-texto">+{rangoPrecioActual.bonificacion_tiempo}</strong> bonificación ·{' '}
+                  <strong className="text-texto">-{rangoPrecioActual.deduccion_tardanza}</strong> tardanza ·{' '}
+                  <strong className="text-texto">-{rangoPrecioActual.deduccion_dano_parcial}</strong> daño parcial ·{' '}
+                  <strong className="text-texto">-{rangoPrecioActual.deduccion_dano_total}</strong> daño total.
+                </p>
+              </>
+            ) : (
+              <p className="text-texto-suave">
+                Ingresa el precio del material arriba para calcular automáticamente los puntos sugeridos según su rango de precios.
+              </p>
+            )}
+
+            <details className="pt-1 border-t border-borde/60">
+              <summary className="cursor-pointer font-semibold text-marca-700 hover:underline dark:text-marca-400">
+                Ver tabla de rangos de precios
+              </summary>
+              <div className="mt-2 overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-borde text-texto-suave">
+                      <th className="py-1.5 pr-3 font-semibold">Rango</th>
+                      <th className="py-1.5 pr-3 font-semibold">Precio</th>
+                      <th className="py-1.5 px-2 text-right font-semibold">Bonif.</th>
+                      <th className="py-1.5 px-2 text-right font-semibold">Tardanza</th>
+                      <th className="py-1.5 px-2 text-right font-semibold">Daño parcial</th>
+                      <th className="py-1.5 pl-2 text-right font-semibold">Daño total</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {RANGOS_PRECIO_PUNTOS.map((rango) => {
+                      const activo = rangoPrecioActual?.codigo === rango.codigo
+                      return (
+                        <tr
+                          key={rango.codigo}
+                          className={`border-b border-borde/40 last:border-b-0 ${
+                            activo ? 'bg-marca-500/15 font-semibold text-texto' : 'text-texto-suave'
+                          }`}
+                        >
+                          <td className="py-1.5 pr-3">{rango.etiqueta}</td>
+                          <td className="py-1.5 pr-3 whitespace-nowrap">{formatearRangoPrecio(rango)}</td>
+                          <td className="py-1.5 px-2 text-right">+{rango.bonificacion_tiempo}</td>
+                          <td className="py-1.5 px-2 text-right">-{rango.deduccion_tardanza}</td>
+                          <td className="py-1.5 px-2 text-right">-{rango.deduccion_dano_parcial}</td>
+                          <td className="py-1.5 pl-2 text-right">-{rango.deduccion_dano_total}</td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
             <Campo

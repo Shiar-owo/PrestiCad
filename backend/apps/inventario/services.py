@@ -3,6 +3,7 @@
 Las vistas son delgadas y delegan aquí. Los servicios NO acceden a tablas de
 otros módulos; se comunican con ellos solo a través de sus propios servicios.
 """
+from decimal import Decimal, InvalidOperation
 import logging
 
 from django.conf import settings
@@ -11,6 +12,7 @@ from django.db import IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
 
 from apps.inventario.constants import (
+    CAMPOS_PUNTOS_REPUTACION,
     DEFAULT_TIEMPO_MAXIMO_PRESTAMO_MINUTOS,
     ESTADOS_INICIALES_INSTANCIA,
     ESTADOS_INSTANCIA,
@@ -19,6 +21,7 @@ from apps.inventario.constants import (
     MAXIMO_TIEMPO_MAXIMO_PRESTAMO_DIAS,
     MAXIMO_TIEMPO_MAXIMO_PRESTAMO_MINUTOS,
     MINIMO_TIEMPO_MAXIMO_PRESTAMO_MINUTOS,
+    RANGOS_PRECIO_PUNTOS_REPUTACION,
     TIEMPO_MAXIMO_DEFAULT_POR_TIER,
     UMBRAL_PRECIO_ALTO_VALOR,
 )
@@ -99,6 +102,31 @@ def parametros_reputacion_por_defecto():
     if all(isinstance(valores, dict) for valores in config.values()):
         return {tier: dict(valores) for tier, valores in config.items()}
     return dict(config)
+
+
+def obtener_rango_precio_reputacion(precio):
+    """Devuelve una copia del rango de precio aplicable para sugerir puntos, o None si no es válido."""
+    if precio is None or precio == "" or isinstance(precio, bool):
+        return None
+    try:
+        valor = Decimal(str(precio))
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+    if not valor.is_finite() or valor < 0:
+        return None
+    for rango in RANGOS_PRECIO_PUNTOS_REPUTACION:
+        maximo = rango["precio_maximo"]
+        if maximo is None or valor <= maximo:
+            return dict(rango)
+    return dict(RANGOS_PRECIO_PUNTOS_REPUTACION[-1])
+
+
+def calcular_puntos_sugeridos_por_precio(precio):
+    """Calcula los 4 parámetros de reputación sugeridos según el rango de precio (PRTCAD-233)."""
+    rango = obtener_rango_precio_reputacion(precio)
+    if rango is None:
+        return None
+    return {campo: rango[campo] for campo in CAMPOS_PUNTOS_REPUTACION}
 
 
 def obtener_tiempo_maximo_por_defecto_tier(tier):
@@ -428,6 +456,10 @@ def registrar_material(
         defaults = dict(todos_defaults)
         if forzar_avanzado:
             defaults["tier_minimo_requerido"] = "avanzado"
+    if precio is not None:
+        sugeridos_precio = calcular_puntos_sugeridos_por_precio(precio_efectivo)
+        if sugeridos_precio:
+            defaults.update(sugeridos_precio)
     defaults.update({campo: valor for campo, valor in reputacion.items() if valor is not None})
     tier_efectivo = defaults["tier_minimo_requerido"]
     if tiempo_maximo_prestamo is None or tiempo_maximo_prestamo == "":
@@ -498,24 +530,38 @@ def actualizar_material(material_id, **campos):
     """
     material = obtener_material(material_id)
 
+    precio_cambiado = False
     if "precio" in campos:
-        es_alto_valor = campos["precio"] > UMBRAL_PRECIO_ALTO_VALOR
+        precio_nuevo = campos["precio"]
+        precio_cambiado = Decimal(str(precio_nuevo)) != Decimal(str(material.precio))
+        es_alto_valor = precio_nuevo > UMBRAL_PRECIO_ALTO_VALOR
         campos["es_alto_valor"] = es_alto_valor
         if es_alto_valor:
             campos["tier_minimo_requerido"] = "avanzado"
         elif material.es_alto_valor and "tier_minimo_requerido" not in campos:
             campos["tier_minimo_requerido"] = "estandar"
+        if precio_cambiado:
+            sugeridos_precio = calcular_puntos_sugeridos_por_precio(precio_nuevo)
+            if sugeridos_precio:
+                for campo, valor in sugeridos_precio.items():
+                    campos.setdefault(campo, valor)
     elif material.requiere_garantia():
         campos["es_alto_valor"] = True
         campos["tier_minimo_requerido"] = "avanzado"
 
-    # Si cambia el Tier, los parámetros omitidos adoptan sus nuevos defaults.
-    # Los valores enviados explícitamente (incluidos los personalizados) ganan.
+    # Si cambia el Tier sin precio definido, los parámetros omitidos adoptan los defaults del Tier.
+    # Cuando el material tiene precio configurado, los puntos sugeridos se derivan del rango de precio.
     tier_nuevo = campos.get("tier_minimo_requerido")
     if tier_nuevo and tier_nuevo != material.tier_minimo_requerido:
-        defaults = parametros_reputacion_por_defecto()[tier_nuevo]
-        for campo, valor in defaults.items():
-            campos.setdefault(campo, valor)
+        sin_precio = (
+            not precio_cambiado
+            and "precio" not in campos
+            and (material.precio is None or material.precio == 0)
+        )
+        if sin_precio:
+            defaults = parametros_reputacion_por_defecto()[tier_nuevo]
+            for campo, valor in defaults.items():
+                campos.setdefault(campo, valor)
         if material.tiempo_maximo_prestamo == obtener_tiempo_maximo_por_defecto_tier(
             material.tier_minimo_requerido
         ):

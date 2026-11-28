@@ -1,5 +1,7 @@
 # constants.py — Enums/choices del dominio de inventario (tipo, estado)
 
+from decimal import Decimal
+
 from apps.compartido.constants import (
     DEFAULT_DURACION_MINUTOS,
     MAXIMO_DURACION_DIAS,
@@ -66,4 +68,66 @@ TIEMPO_MAXIMO_DEFAULT_POR_TIER = {
 }
 
 DEFAULT_TIEMPO_MAXIMO_PRESTAMO_MINUTOS = DEFAULT_DURACION_MINUTOS
+
+CAMPOS_PUNTOS_REPUTACION = (
+    "bonificacion_tiempo",
+    "deduccion_tardanza",
+    "deduccion_dano_parcial",
+    "deduccion_dano_total",
+)
+
+# Rangos de precio (en S/) para sugerir parámetros de reputación (PRTCAD-233).
+# El corte en S/ 200.00 coincide exactamente con UMBRAL_PRECIO_ALTO_VALOR.
+RANGOS_PRECIO_PUNTOS_REPUTACION = (
+    {
+        "codigo": "economico",
+        "etiqueta": "Económico",
+        "precio_minimo": Decimal("0.00"),
+        "precio_maximo": Decimal("50.00"),
+        "bonificacion_tiempo": 10,
+        "deduccion_tardanza": 5,
+        "deduccion_dano_parcial": 15,
+        "deduccion_dano_total": 30,
+    },
+    {
+        "codigo": "medio",
+        "etiqueta": "Medio",
+        "precio_minimo": Decimal("50.01"),
+        "precio_maximo": Decimal("200.00"),
+        "bonificacion_tiempo": 15,
+        "deduccion_tardanza": 10,
+        "deduccion_dano_parcial": 30,
+        "deduccion_dano_total": 60,
+    },
+    {
+        "codigo": "alto",
+        "etiqueta": "Alto",
+        "precio_minimo": Decimal("200.01"),
+        "precio_maximo": Decimal("500.00"),
+        "bonificacion_tiempo": 20,
+        "deduccion_tardanza": 15,
+        "deduccion_dano_parcial": 45,
+        "deduccion_dano_total": 90,
+    },
+    {
+        "codigo": "muy_alto",
+        "etiqueta": "Muy alto",
+        "precio_minimo": Decimal("500.01"),
+        "precio_maximo": Decimal("1500.00"),
+        "bonificacion_tiempo": 25,
+        "deduccion_tardanza": 20,
+        "deduccion_dano_parcial": 65,
+        "deduccion_dano_total": 130,
+    },
+    {
+        "codigo": "critico",
+        "etiqueta": "Crítico",
+        "precio_minimo": Decimal("1500.01"),
+        "precio_maximo": None,
+        "bonificacion_tiempo": 30,
+        "deduccion_tardanza": 25,
+        "deduccion_dano_parcial": 90,
+        "deduccion_dano_total": 180,
+    },
+)
 

@@ -214,12 +214,14 @@ def buscar_materiales(
     categoria=None,
     tipo=None,
     estado=None,
+    tier_minimo=None,
 ):
     """Busca y filtra materiales del inventario según criterios de consulta (HU05, T05.01).
 
     - `q`: Búsqueda parcial e insensible a mayúsculas sobre el nombre del material (criterio 1).
     - `categoria` (o `tipo`): Filtra por tipo/categoría de material ('equipo', 'libro', 'objeto') (criterio 2).
     - `estado`: Filtra por estado ('disponible', 'prestado', 'reservado', 'en_mantenimiento') (criterio 3).
+    - `tier_minimo`: Filtra por tier mínimo requerido ('restringido', 'estandar', 'avanzado').
     Devuelve un `QuerySet` de `Material` ordenado alfabéticamente por nombre.
     """
     queryset = Material.objects.prefetch_related("instancias").all().order_by("nombre")
@@ -240,6 +242,11 @@ def buscar_materiales(
         estado_limpio = estado.strip().lower()
         if estado_limpio:
             queryset = queryset.filter(estado=estado_limpio)
+
+    if tier_minimo:
+        tier_limpio = tier_minimo.strip().lower()
+        if tier_limpio:
+            queryset = queryset.filter(tier_minimo_requerido=tier_limpio)
 
     return queryset
 

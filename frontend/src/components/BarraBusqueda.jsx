@@ -2,6 +2,7 @@ import { useState } from 'react'
 
 import {
   OPCIONES_FILTRO_CATEGORIA,
+  OPCIONES_FILTRO_TIER,
 } from '../constantes/catalogo'
 import Campo from './ui/Campo'
 import Boton from './ui/Boton'
@@ -9,6 +10,7 @@ import Boton from './ui/Boton'
 function BarraBusqueda({ onBuscar, cargando = false, valoresIniciales = {} }) {
   const [q, setQ] = useState(valoresIniciales.q || '')
   const [categoria, setCategoria] = useState(valoresIniciales.categoria || '')
+  const [tierMinimo, setTierMinimo] = useState(valoresIniciales.tierMinimo || '')
 
   function manejarEnvio(evento) {
     evento.preventDefault()
@@ -16,6 +18,7 @@ function BarraBusqueda({ onBuscar, cargando = false, valoresIniciales = {} }) {
       onBuscar({
         q: q.trim(),
         categoria,
+        tierMinimo,
       })
     }
   }
@@ -23,15 +26,17 @@ function BarraBusqueda({ onBuscar, cargando = false, valoresIniciales = {} }) {
   function manejarLimpiar() {
     setQ('')
     setCategoria('')
+    setTierMinimo('')
     if (onBuscar) {
       onBuscar({
         q: '',
         categoria: '',
+        tierMinimo: '',
       })
     }
   }
 
-  const hayFiltrosActivos = q.trim() !== '' || categoria !== ''
+  const hayFiltrosActivos = q.trim() !== '' || categoria !== '' || tierMinimo !== ''
 
   return (
     <form
@@ -39,7 +44,7 @@ function BarraBusqueda({ onBuscar, cargando = false, valoresIniciales = {} }) {
       onSubmit={manejarEnvio}
       className="rounded-xl border border-borde bg-superficie p-5"
     >
-      <div className="grid gap-4 md:grid-cols-[minmax(0,2fr)_1fr]">
+      <div className="grid gap-4 md:grid-cols-[minmax(0,2fr)_1fr_1fr]">
         <Campo
           etiqueta="Buscar por nombre"
           tipo="search"
@@ -53,6 +58,13 @@ function BarraBusqueda({ onBuscar, cargando = false, valoresIniciales = {} }) {
           opciones={OPCIONES_FILTRO_CATEGORIA}
           valor={categoria}
           onCambio={(evento) => setCategoria(evento.target.value)}
+          deshabilitado={cargando}
+        />
+        <Campo
+          etiqueta="Tier mínimo"
+          opciones={OPCIONES_FILTRO_TIER}
+          valor={tierMinimo}
+          onCambio={(evento) => setTierMinimo(evento.target.value)}
           deshabilitado={cargando}
         />
       </div>

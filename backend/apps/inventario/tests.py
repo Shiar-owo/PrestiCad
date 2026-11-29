@@ -1207,6 +1207,41 @@ class MaterialBuscarAPITestCase(EscenariosDeMaterialApi):
         estados = [item["estado"] for item in datos]
         self.assertTrue(all(e == "disponible" for e in estados))
 
+    def test_buscar_filtro_tier_minimo(self):
+        respuesta = self.client.get(self.BUSCAR_URL, {"tier_minimo": "avanzado"})
+        self.assertEqual(respuesta.status_code, 200)
+        nombres = [item["nombre"] for item in respuesta.json()["results"]]
+        self.assertEqual(nombres, ["Laptop Dell XPS"])
+
+        respuesta_combinada = self.client.get(
+            self.BUSCAR_URL,
+            {"categoria": "equipo", "tier_minimo": "estandar"},
+        )
+        self.assertEqual(respuesta_combinada.status_code, 200)
+        self.assertEqual(
+            [item["nombre"] for item in respuesta_combinada.json()["results"]],
+            ["Osciloscopio Digital"],
+        )
+
+    def test_gestion_paginada_filtra_por_tipo_y_tier_minimo(self):
+        self._autenticar("gestor.filtros@unsa.edu.pe", "gestor")
+        resp_tipo = self.client.get("/api/materiales/gestion/", {"tipo": "libro"})
+        self.assertEqual(resp_tipo.status_code, 200)
+        self.assertEqual(
+            [item["nombre"] for item in resp_tipo.json()["results"]],
+            ["Libro Redes de Computadoras Tanenbaum"],
+        )
+
+        resp_tier = self.client.get(
+            "/api/materiales/gestion/",
+            {"tipo": "equipo", "tier_minimo": "estandar"},
+        )
+        self.assertEqual(resp_tier.status_code, 200)
+        self.assertEqual(
+            [item["nombre"] for item in resp_tier.json()["results"]],
+            ["Osciloscopio Digital"],
+        )
+
     def test_buscar_estructura_de_resultados_incluye_campos_esperados(self):
         # Criterio 4: nombre, categoría (tipo), estado, disponibilidad (unidades_disponibles)
         respuesta = self.client.get(self.BUSCAR_URL, {"q": "Tanenbaum"})

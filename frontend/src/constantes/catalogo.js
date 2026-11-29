@@ -57,6 +57,18 @@ export const OPCIONES_FILTRO_CATEGORIA = [
   ...OPCIONES_TIPO,
 ]
 
+export const OPCIONES_FILTRO_TIPO = [
+  { valor: '', etiqueta: 'Todos los tipos' },
+  ...OPCIONES_TIPO,
+]
+
+export const OPCIONES_FILTRO_TIER = [
+  { valor: '', etiqueta: 'Todos los tiers' },
+  { valor: 'restringido', etiqueta: ETIQUETAS_TIER.restringido },
+  { valor: 'estandar', etiqueta: ETIQUETAS_TIER.estandar },
+  { valor: 'avanzado', etiqueta: ETIQUETAS_TIER.avanzado },
+]
+
 export const OPCIONES_FILTRO_ESTADO = [
   { valor: '', etiqueta: 'Todos los estados' },
   ...OPCIONES_ESTADO,

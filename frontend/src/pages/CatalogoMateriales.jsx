@@ -18,7 +18,7 @@ function CatalogoMateriales({ onSeleccionarMaterial }) {
   const [pagina, setPagina] = useState(1)
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState('')
-  const [filtros, setFiltros] = useState({ q: '', categoria: '' })
+  const [filtros, setFiltros] = useState({ q: '', categoria: '', tierMinimo: '' })
   const [materialFicha, setMaterialFicha] = useState(null)
 
   useEffect(() => {
@@ -34,6 +34,7 @@ function CatalogoMateriales({ onSeleccionarMaterial }) {
       const params = new URLSearchParams()
       if (nuevosFiltros.q) params.set('q', nuevosFiltros.q)
       if (nuevosFiltros.categoria) params.set('categoria', nuevosFiltros.categoria)
+      if (nuevosFiltros.tierMinimo) params.set('tier_minimo', nuevosFiltros.tierMinimo)
       params.set('page', String(nuevaPagina))
       params.set('page_size', '25')
 

@@ -22,6 +22,7 @@ import ExitoModal from '../components/ui/ExitoModal'
 import EstadoVacio from '../components/ui/EstadoVacio'
 import Skeleton from '../components/ui/Skeleton'
 import Tarjeta from '../components/ui/Tarjeta'
+import ControlesPaginacion from '../components/ui/ControlesPaginacion'
 import { ETIQUETAS_TIER } from '../constantes/catalogo'
 import SesionContext from '../contextos/SesionContext'
 import useTituloPagina from '../hooks/useTituloPagina'
@@ -31,6 +32,7 @@ import {
 } from '../reservas/estadoReserva'
 import { filtrarReservasPorPrestatario } from '../reservas/filtrosReserva'
 import CalendarioDisponibilidad from '../components/reservas/CalendarioDisponibilidad'
+import { formatearDuracionMinutos } from '../constantes/checklistPrestamo'
 
 function extraerMensajeError(error, porDefecto) {
   if (error instanceof ErrorApi && error.datos) {
@@ -39,6 +41,24 @@ function extraerMensajeError(error, porDefecto) {
     if (primerMensaje) return String(primerMensaje)
   }
   return porDefecto
+}
+
+function MiniaturaMaterialReserva({ material }) {
+  if (!material) return null
+  return (
+    <div className="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-borde bg-superficie-alta">
+      {material.foto ? (
+        <img
+          src={material.foto}
+          alt={`Foto de ${material.nombre}`}
+          loading="lazy"
+          className="size-full object-cover"
+        />
+      ) : (
+        <PackageCheck aria-hidden="true" className="size-6 text-texto-suave" />
+      )}
+    </div>
+  )
 }
 
 export default function ColaReservas() {
@@ -64,6 +84,8 @@ export default function ColaReservas() {
   const [cargandoCola, setCargandoCola] = useState(false)
   const [errorCola, setErrorCola] = useState('')
   const [recarga, setRecarga] = useState(0)
+  const [paginaExcepciones, setPaginaExcepciones] = useState(1)
+  const [paginaConfirmadas, setPaginaConfirmadas] = useState(1)
 
   const [procesandoId, setProcesandoId] = useState('')
   const [mensajePopupExito, setMensajePopupExito] = useState('')
@@ -109,28 +131,44 @@ export default function ColaReservas() {
     setCargandoCola(true)
     setErrorCola('')
 
-    const url = materialIdSeleccionado
-      ? `/reservas/cola/${materialIdSeleccionado}/`
-      : `/reservas/cola/`
+    const parametros = new URLSearchParams({
+      page_excepciones: String(paginaExcepciones),
+      page_confirmadas: String(paginaConfirmadas),
+      page_size: '12',
+    })
+    if (busquedaDni.trim()) parametros.set('dni', busquedaDni.trim())
+    if (busquedaNombre.trim()) parametros.set('nombre', busquedaNombre.trim())
 
-    api
-      .get(url)
-      .then((datos) => {
-        if (activa) setCola(datos)
-      })
-      .catch(() => {
-        if (activa) {
-          setErrorCola('No fue posible consultar las reservas.')
-        }
-      })
-      .finally(() => {
-        if (activa) setCargandoCola(false)
-      })
+    const url = materialIdSeleccionado
+      ? `/reservas/cola/${materialIdSeleccionado}/?${parametros.toString()}`
+      : `/reservas/cola/?${parametros.toString()}`
+
+    const temporizador = window.setTimeout(() => {
+      api
+        .get(url)
+        .then((datos) => {
+          if (!activa) return
+          setCola(datos)
+          if (datos.paginacion?.excepciones?.page) {
+            setPaginaExcepciones(datos.paginacion.excepciones.page)
+          }
+          if (datos.paginacion?.confirmadas?.page) {
+            setPaginaConfirmadas(datos.paginacion.confirmadas.page)
+          }
+        })
+        .catch(() => {
+          if (activa) setErrorCola('No fue posible consultar las reservas.')
+        })
+        .finally(() => {
+          if (activa) setCargandoCola(false)
+        })
+    }, busquedaDni.trim() || busquedaNombre.trim() ? 250 : 0)
 
     return () => {
       activa = false
+      window.clearTimeout(temporizador)
     }
-  }, [materialIdSeleccionado, recarga])
+  }, [materialIdSeleccionado, recarga, paginaExcepciones, paginaConfirmadas, busquedaDni, busquedaNombre])
 
   const materialesFiltrados = useMemo(() => {
     const termino = busquedaMaterial.trim().toLowerCase()
@@ -176,6 +214,8 @@ export default function ColaReservas() {
 
   function seleccionarMaterial(nuevoId) {
     setMaterialIdSeleccionado(nuevoId)
+    setPaginaExcepciones(1)
+    setPaginaConfirmadas(1)
     setErrorAccion('')
     setAccionConMotivo(null)
     setSugerenciasMaterialAbiertas(false)
@@ -188,8 +228,8 @@ export default function ColaReservas() {
 
   function manejarCambioBusquedaMaterial(valor) {
     setBusquedaMaterial(valor)
-    setSugerenciasMaterialAbiertas(Boolean(valor.trim()))
     if (materialIdSeleccionado) seleccionarMaterial('')
+    setSugerenciasMaterialAbiertas(Boolean(valor.trim()))
   }
 
   async function manejarAprobarExcepcion(reserva) {
@@ -294,6 +334,8 @@ export default function ColaReservas() {
     filtrosPrestatario,
   )
   const hayFiltrosPrestatario = Boolean(busquedaDni.trim() || busquedaNombre.trim())
+  const totalExcepciones = cola?.paginacion?.excepciones?.count ?? enEsperaFiltradas.length
+  const totalConfirmadas = cola?.paginacion?.confirmadas?.count ?? reservasConfirmadasFiltradas.length
 
   return (
     <section aria-labelledby="titulo-cola-reservas" className="mx-auto w-full max-w-7xl space-y-6">
@@ -415,7 +457,11 @@ export default function ColaReservas() {
             valor={busquedaDni}
             etiqueta="Buscar por DNI"
             ayuda="Escribe el DNI y elige una coincidencia para filtrar las reservas."
-            onCambio={setBusquedaDni}
+            onCambio={(valor) => {
+              setBusquedaDni(valor)
+              setPaginaExcepciones(1)
+              setPaginaConfirmadas(1)
+            }}
           />
 
           <SelectorPrestatario
@@ -424,7 +470,16 @@ export default function ColaReservas() {
             valor={busquedaNombre}
             etiqueta="Buscar por nombre"
             ayuda="Escribe un nombre y elige una coincidencia para filtrar las reservas."
-            onCambio={setBusquedaNombre}
+            onCambio={(valor) => {
+              setBusquedaNombre(valor)
+              setPaginaExcepciones(1)
+              setPaginaConfirmadas(1)
+            }}
+            onSeleccionar={(prestatario) => {
+              setBusquedaNombre(prestatario.nombre_completo)
+              setPaginaExcepciones(1)
+              setPaginaConfirmadas(1)
+            }}
           />
         </div>
         {(materialIdSeleccionado || hayFiltrosPrestatario) && (
@@ -448,6 +503,8 @@ export default function ColaReservas() {
                 onClick={() => {
                   setBusquedaDni('')
                   setBusquedaNombre('')
+                  setPaginaExcepciones(1)
+                  setPaginaConfirmadas(1)
                 }}
               >
                 Limpiar filtros de prestatario
@@ -540,20 +597,44 @@ export default function ColaReservas() {
           {/* Resumen del material y ejemplares libres o vista general */}
           <Tarjeta className="space-y-5 p-5 sm:p-6">
             <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
-              <div>
-                <span className="text-xs font-semibold uppercase tracking-wide text-acento-700 dark:text-acento-300">
-                  {cola.material ? (
-                    `Código de Material: ${cola.material.codigo_material} · Tier mínimo: ${
-                      ETIQUETAS_TIER[cola.material.tier_minimo_requerido] ||
-                      cola.material.tier_minimo_requerido
-                    }`
-                  ) : (
-                    'Vista general del almacén (sin material seleccionado)'
+              <div className="flex min-w-0 items-start gap-4">
+                {cola.material && (
+                  <div className="flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-borde bg-superficie-alta sm:size-24">
+                    {cola.material.foto ? (
+                      <img
+                        src={cola.material.foto}
+                        alt={`Foto de ${cola.material.nombre}`}
+                        loading="lazy"
+                        className="size-full object-cover"
+                      />
+                    ) : (
+                      <PackageCheck aria-hidden="true" className="size-9 text-texto-suave" />
+                    )}
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <span className="text-xs font-semibold uppercase tracking-wide text-acento-700 dark:text-acento-300">
+                    {cola.material ? (
+                      `Código de Material: ${cola.material.codigo_material} · Tier mínimo: ${
+                        ETIQUETAS_TIER[cola.material.tier_minimo_requerido] ||
+                        cola.material.tier_minimo_requerido
+                      }`
+                    ) : (
+                      'Vista general del almacén (sin material seleccionado)'
+                    )}
+                  </span>
+                  <h3 className="text-lg font-bold text-texto">
+                    {cola.material ? cola.material.nombre : 'Todas las reservas y solicitudes activas'}
+                  </h3>
+                  {cola.material && (
+                    <p className="mt-1 text-sm text-texto-suave">
+                      Tiempo máximo de reserva:{' '}
+                      <span className="font-semibold text-texto">
+                        {formatearDuracionMinutos(cola.material.tiempo_maximo_prestamo)}
+                      </span>
+                    </p>
                   )}
-                </span>
-                <h3 className="text-lg font-bold text-texto">
-                  {cola.material ? cola.material.nombre : 'Todas las reservas y solicitudes activas'}
-                </h3>
+                </div>
               </div>
               <div className="grid gap-2 sm:grid-cols-2 xl:min-w-[28rem]">
                 {cola.material && (
@@ -571,7 +652,7 @@ export default function ColaReservas() {
                     Pendientes de revisión
                   </span>
                   <span className="mt-1 block text-2xl font-bold tabular-nums text-amber-900 dark:text-amber-100">
-                    {enEsperaFiltradas.length}
+                    {totalExcepciones}
                   </span>
                 </div>
                 <div className="rounded-xl border border-acento-200 bg-acento-50 p-3 dark:border-acento-700 dark:bg-acento-900">
@@ -579,7 +660,7 @@ export default function ColaReservas() {
                     Reservas pendientes de recojo
                   </span>
                   <span className="mt-1 block text-2xl font-bold tabular-nums text-acento-900 dark:text-acento-100">
-                    {reservasConfirmadasFiltradas.length}
+                    {totalConfirmadas}
                   </span>
                 </div>
               </div>
@@ -641,7 +722,7 @@ export default function ColaReservas() {
               <ShieldAlert aria-hidden="true" className="size-5 text-amber-600" />
               Excepciones académicas pendientes de revisión
             </h3>
-            <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold tabular-nums text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">{enEsperaFiltradas.length}</span>
+            <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold tabular-nums text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">{totalExcepciones}</span>
             </div>
             {enEsperaFiltradas.length === 0 ? (
               <p className="rounded-xl border border-borde bg-superficie p-4 text-sm text-texto-suave">
@@ -655,7 +736,9 @@ export default function ColaReservas() {
                   <li key={reserva.id}>
                     <Tarjeta className="space-y-4 border-l-4 border-l-amber-400 p-4 sm:p-5 dark:border-l-amber-500">
                       <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div>
+                        <div className="flex min-w-0 items-start gap-3">
+                          <MiniaturaMaterialReserva material={reserva.material} />
+                          <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="font-bold text-texto">
                               {reserva.usuario?.nombre_completo}
@@ -680,6 +763,7 @@ export default function ColaReservas() {
                             {' · Límite de revisión: '}
                             {formatearFechaReserva(reserva.fecha_limite_espera)}
                           </p>
+                          </div>
                         </div>
                         <BadgeEstado
                           estado={reserva.estado}
@@ -768,6 +852,13 @@ export default function ColaReservas() {
                 ))}
               </ul>
             )}
+            <ControlesPaginacion
+              pagina={paginaExcepciones}
+              total={totalExcepciones}
+              tamano={12}
+              onCambiar={setPaginaExcepciones}
+              cargando={cargandoCola}
+            />
           </section>
 
           {/* Reservas confirmadas vigentes */}
@@ -780,7 +871,7 @@ export default function ColaReservas() {
               <PackageCheck aria-hidden="true" className="size-5 text-marca-700 dark:text-marca-400" />
               Reservas confirmadas pendientes de recojo
             </h3>
-            <span className="rounded-full bg-acento-100 px-3 py-1 text-xs font-bold tabular-nums text-acento-900 dark:bg-acento-950/60 dark:text-acento-200">{reservasConfirmadasFiltradas.length}</span>
+            <span className="rounded-full bg-acento-100 px-3 py-1 text-xs font-bold tabular-nums text-acento-900 dark:bg-acento-950/60 dark:text-acento-200">{totalConfirmadas}</span>
             </div>
             {reservasConfirmadasFiltradas.length === 0 ? (
               <EstadoVacio
@@ -797,7 +888,9 @@ export default function ColaReservas() {
                   <li key={reserva.id}>
                     <Tarjeta className="space-y-4 p-4 sm:p-5">
                       <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div>
+                        <div className="flex min-w-0 items-start gap-3">
+                          <MiniaturaMaterialReserva material={reserva.material} />
+                          <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="font-bold text-texto">
                               {reserva.usuario?.nombre_completo}
@@ -828,6 +921,7 @@ export default function ColaReservas() {
                               {formatearFechaReserva(reserva.fecha_limite_recojo)}
                             </strong>
                           </p>
+                          </div>
                         </div>
 
                         <BadgeEstado
@@ -877,6 +971,13 @@ export default function ColaReservas() {
                 ))}
               </ul>
             )}
+            <ControlesPaginacion
+              pagina={paginaConfirmadas}
+              total={totalConfirmadas}
+              tamano={12}
+              onCambiar={setPaginaConfirmadas}
+              cargando={cargandoCola}
+            />
           </section>
         </div>
       )}

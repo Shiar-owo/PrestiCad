@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import {
   CheckCircle2,
@@ -15,6 +15,7 @@ import { Calendar } from 'lucide-react'
 import { api, ErrorApi } from '../api/client'
 import BadgeEstado from '../components/ui/BadgeEstado'
 import Boton from '../components/ui/Boton'
+import SelectorPrestatario from '../components/prestamos/SelectorPrestatario'
 import ErrorAlerta from '../components/ui/ErrorAlerta'
 import ErrorModal from '../components/ui/ErrorModal'
 import ExitoModal from '../components/ui/ExitoModal'
@@ -28,6 +29,7 @@ import {
   formatearFechaReserva,
   textoEstadoReserva,
 } from '../reservas/estadoReserva'
+import { filtrarReservasPorPrestatario } from '../reservas/filtrosReserva'
 import CalendarioDisponibilidad from '../components/reservas/CalendarioDisponibilidad'
 
 function extraerMensajeError(error, porDefecto) {
@@ -50,9 +52,13 @@ export default function ColaReservas() {
 
   const [materiales, setMateriales] = useState([])
   const [busquedaMaterial, setBusquedaMaterial] = useState('')
+  const [busquedaDni, setBusquedaDni] = useState('')
+  const [busquedaNombre, setBusquedaNombre] = useState('')
   const [materialIdSeleccionado, setMaterialIdSeleccionado] = useState(materialIdUrl)
   const [cargandoMateriales, setCargandoMateriales] = useState(true)
   const [errorMateriales, setErrorMateriales] = useState('')
+  const [sugerenciasMaterialAbiertas, setSugerenciasMaterialAbiertas] = useState(false)
+  const contenedorMaterialRef = useRef(null)
 
   const [cola, setCola] = useState(null)
   const [cargandoCola, setCargandoCola] = useState(false)
@@ -136,13 +142,54 @@ export default function ColaReservas() {
     )
   }, [materiales, busquedaMaterial])
 
+  const sugerenciasMaterial = materialesFiltrados.slice(0, 8)
+
+  useEffect(() => {
+    function manejarClickFuera(evento) {
+      if (
+        contenedorMaterialRef.current &&
+        !contenedorMaterialRef.current.contains(evento.target)
+      ) {
+        setSugerenciasMaterialAbiertas(false)
+      }
+    }
+
+    function manejarTecla(evento) {
+      if (evento.key === 'Escape') setSugerenciasMaterialAbiertas(false)
+    }
+
+    document.addEventListener('mousedown', manejarClickFuera)
+    document.addEventListener('keydown', manejarTecla)
+    return () => {
+      document.removeEventListener('mousedown', manejarClickFuera)
+      document.removeEventListener('keydown', manejarTecla)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!materialIdSeleccionado) return
+    const material = materiales.find(
+      (item) => String(item.id) === String(materialIdSeleccionado),
+    )
+    if (material) setBusquedaMaterial(material.nombre)
+  }, [materialIdSeleccionado, materiales])
+
   function seleccionarMaterial(nuevoId) {
     setMaterialIdSeleccionado(nuevoId)
     setErrorAccion('')
     setAccionConMotivo(null)
+    setSugerenciasMaterialAbiertas(false)
     if (nuevoId) {
       setSearchParams({ materialId: nuevoId }, { replace: true })
+    } else {
+      setSearchParams({}, { replace: true })
     }
+  }
+
+  function manejarCambioBusquedaMaterial(valor) {
+    setBusquedaMaterial(valor)
+    setSugerenciasMaterialAbiertas(Boolean(valor.trim()))
+    if (materialIdSeleccionado) seleccionarMaterial('')
   }
 
   async function manejarAprobarExcepcion(reserva) {
@@ -237,6 +284,16 @@ export default function ColaReservas() {
   const enEsperaExcepciones = cola?.en_espera_excepciones || []
   const reservasConfirmadas = cola?.reservas_confirmadas || []
   const instanciasDisponibles = cola?.instancias_disponibles || []
+  const filtrosPrestatario = { dni: busquedaDni, nombre: busquedaNombre }
+  const enEsperaFiltradas = filtrarReservasPorPrestatario(
+    enEsperaExcepciones,
+    filtrosPrestatario,
+  )
+  const reservasConfirmadasFiltradas = filtrarReservasPorPrestatario(
+    reservasConfirmadas,
+    filtrosPrestatario,
+  )
+  const hayFiltrosPrestatario = Boolean(busquedaDni.trim() || busquedaNombre.trim())
 
   return (
     <section aria-labelledby="titulo-cola-reservas" className="mx-auto w-full max-w-7xl space-y-6">
@@ -271,14 +328,16 @@ export default function ColaReservas() {
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borde pb-3">
           <div>
             <h3 className="text-base font-bold text-texto">Filtrar reservas</h3>
-            <p className="mt-0.5 text-xs text-texto-suave">Busca un material o consulta todas las reservas.</p>
+            <p className="mt-0.5 text-xs text-texto-suave">
+              Busca por material, DNI o nombre del prestatario.
+            </p>
           </div>
           <span className="rounded-full bg-superficie-alta px-3 py-1 text-xs font-semibold text-texto-suave">
             {materialesFiltrados.length} materiales
           </span>
         </div>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div>
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <div className="relative" ref={contenedorMaterialRef}>
             <label
               htmlFor="buscar-material-cola"
               className="block text-xs font-semibold text-texto"
@@ -294,39 +353,108 @@ export default function ColaReservas() {
                 id="buscar-material-cola"
                 type="search"
                 value={busquedaMaterial}
-                onChange={(e) => setBusquedaMaterial(e.target.value)}
+                onChange={(e) => manejarCambioBusquedaMaterial(e.target.value)}
+                onFocus={() =>
+                  setSugerenciasMaterialAbiertas(Boolean(busquedaMaterial.trim()))
+                }
                 placeholder="Ej. Laptop, Osciloscopio, EQP-001…"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={
+                  sugerenciasMaterialAbiertas && sugerenciasMaterial.length > 0
+                }
+                aria-controls="sugerencias-material-cola"
                 className="w-full rounded-lg border border-borde bg-white py-2 pl-9 pr-3 text-sm text-texto shadow-xs transition focus:border-acento-500 focus:outline-none focus:ring-2 focus:ring-acento-500/20 dark:bg-superficie"
               />
             </div>
+            {sugerenciasMaterialAbiertas && sugerenciasMaterial.length > 0 && (
+              <ul
+                id="sugerencias-material-cola"
+                role="listbox"
+                aria-label="Materiales coincidentes"
+                className="absolute left-0 right-0 top-full z-40 mt-1 max-h-60 divide-y divide-borde overflow-y-auto rounded-xl border border-borde bg-white shadow-2xl ring-1 ring-black/5 dark:bg-superficie"
+              >
+                {sugerenciasMaterial.map((material) => {
+                  const disponibles =
+                    material.unidades_disponibles ??
+                    material.resumen_instancias?.disponible ??
+                    0
+                  return (
+                    <li key={material.id} role="option" aria-selected="false">
+                      <button
+                        type="button"
+                        onMouseDown={(evento) => evento.preventDefault()}
+                        onClick={() => {
+                          setBusquedaMaterial(material.nombre)
+                          seleccionarMaterial(material.id)
+                        }}
+                        className="grid w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2.5 px-3.5 py-2.5 text-left transition-colors hover:bg-acento-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-acento-600 focus-visible:outline-offset-[-2px] dark:hover:bg-acento-500/10 cursor-pointer"
+                      >
+                        <span className="rounded-md border border-borde/40 bg-superficie-alta px-2 py-0.5 font-mono text-xs font-bold text-texto">
+                          {material.codigo_material}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm font-semibold text-texto">
+                            {material.nombre}
+                          </span>
+                          <span className="block text-xs text-texto-suave">
+                            {disponibles} de {material.stock}{' '}
+                            {material.stock === 1 ? 'ejemplar' : 'ejemplares'} disponibles
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
           </div>
 
-          <div>
-            <label
-              htmlFor="select-material-cola"
-            className="block text-xs font-semibold text-texto"
-            >
-              Material seleccionado
-            </label>
-            <select
-              id="select-material-cola"
-              value={materialIdSeleccionado}
-              onChange={(e) => seleccionarMaterial(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-borde bg-white px-3 py-2 text-sm text-texto shadow-xs transition focus:border-acento-500 focus:outline-none focus:ring-2 focus:ring-acento-500/20 dark:bg-superficie"
-            >
-              <option value="">Todas las reservas (todos los materiales)</option>
-              {materialesFiltrados.map((m) => {
-                const disp = m.unidades_disponibles ?? m.resumen_instancias?.disponible ?? 0
-                return (
-                  <option key={m.id} value={m.id}>
-                    {m.nombre} ({m.codigo_material}) — {disp} de {m.stock}{' '}
-                    {m.stock === 1 ? 'ejemplar' : 'ejemplares'} disponibles
-                  </option>
-                )
-              })}
-            </select>
-          </div>
+          <SelectorPrestatario
+            incluirInactivos
+            valor={busquedaDni}
+            etiqueta="Buscar por DNI"
+            ayuda="Escribe el DNI y elige una coincidencia para filtrar las reservas."
+            onCambio={setBusquedaDni}
+          />
+
+          <SelectorPrestatario
+            modo="nombre"
+            incluirInactivos
+            valor={busquedaNombre}
+            etiqueta="Buscar por nombre"
+            ayuda="Escribe un nombre y elige una coincidencia para filtrar las reservas."
+            onCambio={setBusquedaNombre}
+          />
         </div>
+        {(materialIdSeleccionado || hayFiltrosPrestatario) && (
+          <div className="flex flex-wrap justify-end gap-2">
+            {materialIdSeleccionado && (
+              <Boton
+                variante="secundario"
+                tamanio="pequeno"
+                onClick={() => {
+                  setBusquedaMaterial('')
+                  seleccionarMaterial('')
+                }}
+              >
+                Quitar filtro de material
+              </Boton>
+            )}
+            {hayFiltrosPrestatario && (
+              <Boton
+                variante="secundario"
+                tamanio="pequeno"
+                onClick={() => {
+                  setBusquedaDni('')
+                  setBusquedaNombre('')
+                }}
+              >
+                Limpiar filtros de prestatario
+              </Boton>
+            )}
+          </div>
+        )}
       </Tarjeta>
 
       {errorAccion && (
@@ -420,7 +548,7 @@ export default function ColaReservas() {
                       cola.material.tier_minimo_requerido
                     }`
                   ) : (
-                    'Vista general del almacén (sin filtros aplicados)'
+                    'Vista general del almacén (sin material seleccionado)'
                   )}
                 </span>
                 <h3 className="text-lg font-bold text-texto">
@@ -443,7 +571,7 @@ export default function ColaReservas() {
                     Pendientes de revisión
                   </span>
                   <span className="mt-1 block text-2xl font-bold tabular-nums text-amber-900 dark:text-amber-100">
-                    {enEsperaExcepciones.length}
+                    {enEsperaFiltradas.length}
                   </span>
                 </div>
                 <div className="rounded-xl border border-acento-200 bg-acento-50 p-3 dark:border-acento-700 dark:bg-acento-900">
@@ -451,7 +579,7 @@ export default function ColaReservas() {
                     Reservas pendientes de recojo
                   </span>
                   <span className="mt-1 block text-2xl font-bold tabular-nums text-acento-900 dark:text-acento-100">
-                    {reservasConfirmadas.length}
+                    {reservasConfirmadasFiltradas.length}
                   </span>
                 </div>
               </div>
@@ -513,15 +641,17 @@ export default function ColaReservas() {
               <ShieldAlert aria-hidden="true" className="size-5 text-amber-600" />
               Excepciones académicas pendientes de revisión
             </h3>
-            <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold tabular-nums text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">{enEsperaExcepciones.length}</span>
+            <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold tabular-nums text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">{enEsperaFiltradas.length}</span>
             </div>
-            {enEsperaExcepciones.length === 0 ? (
+            {enEsperaFiltradas.length === 0 ? (
               <p className="rounded-xl border border-borde bg-superficie p-4 text-sm text-texto-suave">
-                No hay solicitudes de excepción académica pendientes para este material.
+                {hayFiltrosPrestatario
+                  ? 'No hay solicitudes de excepción académica que coincidan con los filtros de prestatario.'
+                  : 'No hay solicitudes de excepción académica pendientes para este material.'}
               </p>
             ) : (
               <ul className="grid gap-3">
-                {enEsperaExcepciones.map((reserva) => (
+                {enEsperaFiltradas.map((reserva) => (
                   <li key={reserva.id}>
                     <Tarjeta className="space-y-4 border-l-4 border-l-amber-400 p-4 sm:p-5 dark:border-l-amber-500">
                       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -650,16 +780,20 @@ export default function ColaReservas() {
               <PackageCheck aria-hidden="true" className="size-5 text-marca-700 dark:text-marca-400" />
               Reservas confirmadas pendientes de recojo
             </h3>
-            <span className="rounded-full bg-acento-100 px-3 py-1 text-xs font-bold tabular-nums text-acento-900 dark:bg-acento-950/60 dark:text-acento-200">{reservasConfirmadas.length}</span>
+            <span className="rounded-full bg-acento-100 px-3 py-1 text-xs font-bold tabular-nums text-acento-900 dark:bg-acento-950/60 dark:text-acento-200">{reservasConfirmadasFiltradas.length}</span>
             </div>
-            {reservasConfirmadas.length === 0 ? (
+            {reservasConfirmadasFiltradas.length === 0 ? (
               <EstadoVacio
-                titulo="Sin reservas confirmadas activas"
-                mensaje="Las reservas confirmadas con ejemplar asignado y su límite de recojo aparecerán aquí."
+                titulo={hayFiltrosPrestatario ? 'Sin coincidencias' : 'Sin reservas confirmadas activas'}
+                mensaje={
+                  hayFiltrosPrestatario
+                    ? 'No hay reservas confirmadas que coincidan con el DNI o nombre ingresado.'
+                    : 'Las reservas confirmadas con ejemplar asignado y su límite de recojo aparecerán aquí.'
+                }
               />
             ) : (
               <ul className="grid gap-3">
-                {reservasConfirmadas.map((reserva) => (
+                {reservasConfirmadasFiltradas.map((reserva) => (
                   <li key={reserva.id}>
                     <Tarjeta className="space-y-4 p-4 sm:p-5">
                       <div className="flex flex-wrap items-start justify-between gap-2">

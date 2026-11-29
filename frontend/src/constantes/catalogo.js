@@ -14,8 +14,8 @@ export const ETIQUETAS_ESTADO = {
   prestado: 'Prestado',
 }
 
-export const UMBRAL_PRECIO_ALTO_VALOR = 200
-export const UMBRAL_PRECIO_TIER_RESTRINGIDO = 50
+export const UMBRAL_PRECIO_ALTO_VALOR = 400
+export const UMBRAL_PRECIO_TIER_RESTRINGIDO = 100
 
 export function esMaterialAltoValor(material) {
   if (material?.precio !== null && material?.precio !== undefined && material?.precio !== '') {

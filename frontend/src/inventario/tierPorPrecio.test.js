@@ -6,10 +6,13 @@ describe('Tier sugerido por precio', () => {
   it.each([
     [0, 'restringido'],
     [50, 'restringido'],
-    [50.01, 'estandar'],
+    [50.01, 'restringido'],
+    [100, 'restringido'],
+    [100.01, 'estandar'],
     [200, 'estandar'],
-    [200.01, 'avanzado'],
-    ['350.00', 'avanzado'],
+    [400, 'estandar'],
+    [400.01, 'avanzado'],
+    ['450.00', 'avanzado'],
   ])('sugiere el Tier esperado para precio %s', (precio, tierEsperado) => {
     expect(tierSugeridoPorPrecio(precio)).toBe(tierEsperado)
   })
@@ -22,10 +25,10 @@ describe('Tier sugerido por precio', () => {
   )
 
   it('requiere confirmación solo cuando el Tier elegido difiere del sugerido', () => {
-    expect(requiereConfirmacionTier(60, 'estandar')).toBe(false)
-    expect(requiereConfirmacionTier(60, 'restringido')).toBe(true)
-    expect(requiereConfirmacionTier(60, 'avanzado')).toBe(true)
+    expect(requiereConfirmacionTier(120, 'estandar')).toBe(false)
+    expect(requiereConfirmacionTier(120, 'restringido')).toBe(true)
+    expect(requiereConfirmacionTier(120, 'avanzado')).toBe(true)
     expect(requiereConfirmacionTier('', 'avanzado')).toBe(false)
-    expect(requiereConfirmacionTier(60, '')).toBe(false)
+    expect(requiereConfirmacionTier(120, '')).toBe(false)
   })
 })

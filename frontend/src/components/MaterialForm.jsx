@@ -921,6 +921,22 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
               <strong>{ETIQUETAS_TIER[tierSugeridoActual] || tierSugeridoActual}</strong>, pero elegiste{' '}
               <strong>{ETIQUETAS_TIER[tierPendienteConfirmacion] || tierPendienteConfirmacion}</strong>.
             </p>
+            <p className="mt-3 text-sm font-semibold text-texto">
+              Precio actual: S/ {Number(datos.precio).toLocaleString('es-PE', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}
+            </p>
+            <div className="mt-2 text-sm text-texto-suave">
+              <p className="font-medium text-texto">Rangos de Tier sugeridos por precio:</p>
+              <ul className="mt-1 list-inside list-disc space-y-1">
+                <li>Restringido: S/ 0.00 a S/ {UMBRAL_PRECIO_TIER_RESTRINGIDO.toFixed(2)}</li>
+                <li>
+                  Estándar: S/ {(UMBRAL_PRECIO_TIER_RESTRINGIDO + 0.01).toFixed(2)} a S/ {UMBRAL_PRECIO_ALTO_VALOR.toFixed(2)}
+                </li>
+                <li>Avanzado obligatorio y Alto valor: más de S/ {UMBRAL_PRECIO_ALTO_VALOR.toFixed(2)}</li>
+              </ul>
+            </div>
             <p className="mt-2 text-sm text-texto-suave">
               El Tier elegido se mantendrá hasta que cambies el precio del material.
             </p>

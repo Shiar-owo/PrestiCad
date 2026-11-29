@@ -24,32 +24,8 @@ UNIVERSIDAD_Y_ESCUELA = (
 )
 CARRERA = "Ciencia de la Computación"
 
-USUARIOS_ADMINISTRATIVOS = (
-    {
-        "email": "administrador@presticad.test",
-        "nombre": "Prueba",
-        "apellido": "Administrador",
-        "dni": "70000002",
-        "tipo": "administrativo",
-        "rol": "administrador",
-        "puntaje": 0,
-        "tier": "estandar",
-    },
-    {
-        "email": "gestor@presticad.test",
-        "nombre": "Prueba",
-        "apellido": "Gestor",
-        "dni": "70000003",
-        "tipo": "administrativo",
-        "rol": "gestor",
-        "puntaje": 0,
-        "tier": "estandar",
-    },
-)
-
-
 class Command(BaseCommand):
-    help = "Carga los 48 alumnos, cinco docentes y dos administrativos de la demo."
+    help = "Carga los 48 alumnos y cinco docentes de la demo."
 
     @transaction.atomic
     def handle(self, *args, **options):
@@ -67,7 +43,7 @@ class Command(BaseCommand):
         self.stdout.write(
             self.style.SUCCESS(
                 f"Usuarios listos: {len(usuarios['alumnos'])} alumnos, "
-                f"{len(usuarios['docentes'])} docentes y 2 administrativos."
+                f"{len(usuarios['docentes'])} docentes."
             )
         )
 
@@ -81,11 +57,7 @@ class Command(BaseCommand):
             Rol.objects.get_or_create(nombre=nombre, defaults={"descripcion": descripcion})
         roles = {rol.nombre: rol for rol in Rol.objects.all()}
 
-        personas = [
-            {**datos, "tipo": "administrativo"}
-            for datos in USUARIOS_ADMINISTRATIVOS
-        ]
-        personas.extend(
+        personas = (
             {
                 "nombre": nombre,
                 "apellido": apellido,
@@ -180,8 +152,6 @@ class Command(BaseCommand):
                 usuarios["alumnos"].append(usuario)
             elif datos["tipo"] == "docente":
                 usuarios["docentes"].append(usuario)
-            else:
-                usuarios[usuario.email] = usuario
 
         if len(usuarios["alumnos"]) != 48 or len(usuarios["docentes"]) != 5:
             raise CommandError("La carga no produjo las cantidades esperadas.")

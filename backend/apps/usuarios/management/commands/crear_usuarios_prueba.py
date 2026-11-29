@@ -8,14 +8,6 @@ from apps.usuarios.models import Credencial, Rol, Usuario
 
 USUARIOS_PRUEBA = (
     {
-        "email": "prestatario@presticad.test",
-        "nombre": "Prueba",
-        "apellido": "Prestatario",
-        "dni": "70000001",
-        "tipo": "alumno",
-        "rol": "prestatario",
-    },
-    {
         "email": "administrador@presticad.test",
         "nombre": "Prueba",
         "apellido": "Administrador",
@@ -35,7 +27,7 @@ USUARIOS_PRUEBA = (
 
 
 class Command(BaseCommand):
-    help = "Crea las cuentas de prueba compartidas (DEBUG o CREAR_USUARIOS_PRUEBA=true)."
+    help = "Crea las cuentas de administrador y gestor para pruebas."
 
     def handle(self, *args, **options):
         if not (settings.DEBUG or settings.CREAR_USUARIOS_PRUEBA):

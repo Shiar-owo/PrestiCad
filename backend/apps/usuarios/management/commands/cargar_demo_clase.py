@@ -125,7 +125,7 @@ class Command(BaseCommand):
                     "nombre": nombre,
                     "apellido": apellido,
                     "dni": dni,
-                    "telefono": "",
+                    "telefono": datos.get("telefono", f"+519900000{indice:02d}"),
                     "tipo": datos["tipo"],
                     "facultad": facultad,
                     "departamento_carrera": CARRERA,

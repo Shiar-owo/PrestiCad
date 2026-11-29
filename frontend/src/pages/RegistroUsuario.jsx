@@ -25,17 +25,19 @@ export const CAMPOS_OBLIGATORIOS_REGISTRO = [
 export const AVISO_CAMPOS_OBLIGATORIOS =
   'Los campos marcados con * son obligatorios.'
 
-const TIPOS_USUARIO = [
+export const DOMINIO_INSTITUCIONAL = 'unsa.edu.pe'
+
+export const TIPOS_USUARIO = [
   { valor: 'alumno', etiqueta: 'Alumno' },
   { valor: 'docente', etiqueta: 'Docente' },
   { valor: 'administrativo', etiqueta: 'Administrativo' },
 ]
 
-const NOMBRES_CAMPOS_API = {
+export const NOMBRES_CAMPOS_API = {
   departamento_carrera: 'departamentoCarrera',
 }
 
-const DATOS_INICIALES = {
+export const DATOS_INICIALES_REGISTRO = {
   nombre: '',
   apellido: '',
   email: '',
@@ -48,7 +50,7 @@ const DATOS_INICIALES = {
   confirmarPassword: '',
 }
 
-function validar(datos) {
+export function validarDatosRegistro(datos, { exigirDominioInstitucional = true } = {}) {
   const errores = {}
 
   const errorNombre = validarNombre(datos.nombre)
@@ -60,10 +62,13 @@ function validar(datos) {
     errores.apellido = 'El apellido es obligatorio.'
   }
 
-  if (!datos.email.trim()) {
+  const emailNormalizado = datos.email.trim().toLowerCase()
+  if (!emailNormalizado) {
     errores.email = 'El email es obligatorio.'
-  } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(datos.email.trim())) {
+  } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailNormalizado)) {
     errores.email = 'Ingresa un correo electrónico válido.'
+  } else if (exigirDominioInstitucional && !emailNormalizado.endsWith(`@${DOMINIO_INSTITUCIONAL}`)) {
+    errores.email = `Solo se permiten correos del dominio @${DOMINIO_INSTITUCIONAL}.`
   }
 
   if (!/^\d{8}$/.test(datos.dni)) {
@@ -88,6 +93,35 @@ function validar(datos) {
   }
 
   return errores
+}
+
+export function construirDatosRegistroApi(datos, { incluirRol = false } = {}) {
+  const payload = {
+    nombre: datos.nombre.trim(),
+    apellido: datos.apellido.trim(),
+    email: datos.email.trim(),
+    dni: datos.dni.trim(),
+    telefono: datos.telefono.trim(),
+    tipo: datos.tipo,
+    facultad: datos.facultad.trim(),
+    departamento_carrera: datos.departamentoCarrera.trim(),
+    password: datos.password,
+  }
+  if (incluirRol && datos.rol) {
+    payload.rol = datos.rol
+  }
+  return payload
+}
+
+export function mapearErroresRegistroApi(datosError) {
+  const erroresApi = {}
+  for (const campo of Object.keys(datosError)) {
+    const clave = NOMBRES_CAMPOS_API[campo] || campo
+    erroresApi[clave] = Array.isArray(datosError[campo])
+      ? datosError[campo][0]
+      : String(datosError[campo])
+  }
+  return erroresApi
 }
 
 function ModalRegistroExitoso({ onIrALogin }) {
@@ -137,7 +171,7 @@ function ModalRegistroExitoso({ onIrALogin }) {
 function RegistroUsuario() {
   useTituloPagina('Crear cuenta')
   const navigate = useNavigate()
-  const [datos, setDatos] = useState(DATOS_INICIALES)
+  const [datos, setDatos] = useState(DATOS_INICIALES_REGISTRO)
   const [errores, setErrores] = useState({})
   const [enviando, setEnviando] = useState(false)
   const [registroExitoso, setRegistroExitoso] = useState(false)
@@ -147,34 +181,9 @@ function RegistroUsuario() {
     setErrores((previos) => ({ ...previos, [campo]: undefined, formulario: undefined }))
   }
 
-  function construirDatosParaApi() {
-    return {
-      nombre: datos.nombre.trim(),
-      apellido: datos.apellido.trim(),
-      email: datos.email.trim(),
-      dni: datos.dni.trim(),
-      telefono: datos.telefono.trim(),
-      tipo: datos.tipo,
-      facultad: datos.facultad.trim(),
-      departamento_carrera: datos.departamentoCarrera.trim(),
-      password: datos.password,
-    }
-  }
-
-  function mostrarErroresDelBackend(datosError) {
-    const erroresApi = {}
-    for (const campo of Object.keys(datosError)) {
-      const clave = NOMBRES_CAMPOS_API[campo] || campo
-      erroresApi[clave] = Array.isArray(datosError[campo])
-        ? datosError[campo][0]
-        : String(datosError[campo])
-    }
-    setErrores(erroresApi)
-  }
-
   async function manejarEnvio(evento) {
     evento.preventDefault()
-    const erroresDelFormulario = validar(datos)
+    const erroresDelFormulario = validarDatosRegistro(datos)
     setErrores(erroresDelFormulario)
     if (Object.keys(erroresDelFormulario).length > 0) {
       return
@@ -183,13 +192,13 @@ function RegistroUsuario() {
     setEnviando(true)
     setRegistroExitoso(false)
     try {
-      await api.post('/usuarios/', construirDatosParaApi())
-      setDatos(DATOS_INICIALES)
+      await api.post('/usuarios/', construirDatosRegistroApi(datos))
+      setDatos(DATOS_INICIALES_REGISTRO)
       setErrores({})
       setRegistroExitoso(true)
     } catch (error) {
       if (error instanceof ErrorApi && error.datos) {
-        mostrarErroresDelBackend(error.datos)
+        setErrores(mapearErroresRegistroApi(error.datos))
       } else {
         setErrores({
           formulario: 'No se pudo conectar con el servidor. Inténtalo de nuevo.',
@@ -205,7 +214,7 @@ function RegistroUsuario() {
       <header className="mb-5">
         <h2 className="text-xl font-bold text-texto">Registrar usuario</h2>
         <p className="mt-1 text-sm text-texto-suave">
-          Crea tu cuenta de prestatario con tu correo institucional.
+          Crea tu cuenta de prestatario con tu correo institucional (@unsa.edu.pe).
         </p>
         <p className="mt-1.5 text-xs text-texto-suave">
           <span className="font-bold text-error" aria-hidden="true">*</span>{' '}

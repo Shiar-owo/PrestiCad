@@ -75,7 +75,7 @@ class Usuario(models.Model):
     nombre = models.CharField(max_length=100)
     apellido = models.CharField(max_length=100)
     dni = models.CharField(max_length=8, unique=True)
-    telefono = models.CharField(max_length=20, blank=True, default="", verbose_name="Teléfono principal")
+    telefono = models.CharField(max_length=20, verbose_name="Teléfono principal")
     telefono_secundario = models.CharField(
         max_length=20,
         blank=True,

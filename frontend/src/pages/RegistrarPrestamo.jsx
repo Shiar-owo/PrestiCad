@@ -6,6 +6,7 @@ import {
   Clock,
   IdCard,
   Package,
+  Search,
   Shield,
   User,
 } from 'lucide-react'
@@ -137,6 +138,13 @@ function calcularMinutosEntreFechas(inicio, fin) {
   return calcularMinutosHabilesReserva(inicio, fin)
 }
 
+function normalizarBusqueda(valor) {
+  return String(valor || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLocaleLowerCase('es')
+}
+
 const OPCIONES_MATERIAL = (materiales) => [
   { valor: '', etiqueta: 'Selecciona un material' },
   ...materiales.map((material) => ({
@@ -155,6 +163,9 @@ function RegistrarPrestamo() {
   const esConversionFija = Boolean(reservaIdInicial && searchParams.get('reservaId'))
 
   const [materiales, setMateriales] = useState([])
+  const [busquedaMaterial, setBusquedaMaterial] = useState('')
+  const [sugerenciasMaterialAbiertas, setSugerenciasMaterialAbiertas] = useState(false)
+  const [busquedaNombre, setBusquedaNombre] = useState('')
   const [instancias, setInstancias] = useState([])
   const [reservasConfirmadas, setReservasConfirmadas] = useState([])
   const [reservaFija, setReservaFija] = useState(null)
@@ -191,6 +202,7 @@ function RegistrarPrestamo() {
   const [elementosSinFoto, setElementosSinFoto] = useState(null)
   const [advertenciaFechaHoraReserva, setAdvertenciaFechaHoraReserva] = useState(false)
   const referenciaFormulario = useRef(null)
+  const referenciaBusquedaMaterial = useRef(null)
   const referenciasFotos = useRef([])
   const urlsTemporales = useRef(new Set())
 
@@ -202,6 +214,39 @@ function RegistrarPrestamo() {
       ) || null,
     [esConversionFija, reservaFija, reservasConfirmadas, formulario.reservaId],
   )
+
+  const sugerenciasMaterial = useMemo(() => {
+    const termino = normalizarBusqueda(busquedaMaterial.trim())
+    if (!termino) return []
+    return materiales
+      .filter((material) => (
+        normalizarBusqueda(material.nombre).includes(termino)
+        || normalizarBusqueda(material.codigo_material || material.codigo_inventario).includes(termino)
+      ))
+      .slice(0, 8)
+  }, [materiales, busquedaMaterial])
+
+  useEffect(() => {
+    function manejarClickFuera(evento) {
+      if (
+        referenciaBusquedaMaterial.current &&
+        !referenciaBusquedaMaterial.current.contains(evento.target)
+      ) {
+        setSugerenciasMaterialAbiertas(false)
+      }
+    }
+
+    function manejarTecla(evento) {
+      if (evento.key === 'Escape') setSugerenciasMaterialAbiertas(false)
+    }
+
+    document.addEventListener('mousedown', manejarClickFuera)
+    document.addEventListener('keydown', manejarTecla)
+    return () => {
+      document.removeEventListener('mousedown', manejarClickFuera)
+      document.removeEventListener('keydown', manejarTecla)
+    }
+  }, [])
 
   useEffect(() => () => {
     urlsTemporales.current.forEach((url) => URL.revokeObjectURL(url))
@@ -435,6 +480,8 @@ function RegistrarPrestamo() {
     const reserva = reservasConfirmadas.find(
       (r) => String(r.id) === String(nuevoReservaId),
     )
+    setBusquedaMaterial(reserva?.material?.nombre || '')
+    setSugerenciasMaterialAbiertas(false)
     if (reserva) {
       if (reserva.fecha_inicio && reserva.fecha_fin) {
         setFechaInicioPrestamo(fechaParaCalendario(reserva.fecha_inicio))
@@ -517,6 +564,18 @@ function RegistrarPrestamo() {
     }
     setError('')
     setPrestamoCreado(null)
+  }
+
+  function manejarBusquedaMaterial(valor) {
+    setBusquedaMaterial(valor)
+    setSugerenciasMaterialAbiertas(Boolean(valor.trim()))
+    if (formulario.materialId) actualizar('materialId', '')
+  }
+
+  function seleccionarMaterial(material) {
+    setBusquedaMaterial(material.nombre)
+    setSugerenciasMaterialAbiertas(false)
+    actualizar('materialId', String(material.id))
   }
 
   function actualizarChecklist(indice, campo, valor) {
@@ -791,7 +850,10 @@ function RegistrarPrestamo() {
                 <SelectorPrestatario
                   etiqueta="DNI del prestatario"
                   valor={formulario.dni}
-                  onCambio={(valor) => actualizar('dni', valor)}
+                  onCambio={(valor) => {
+                    setBusquedaNombre('')
+                    actualizar('dni', valor)
+                  }}
                   error={errores.dni}
                   ayuda={reservaSeleccionada || esConversionFija
                     ? 'DNI vinculado a la reserva seleccionada.'
@@ -799,6 +861,23 @@ function RegistrarPrestamo() {
                   deshabilitado={Boolean(reservaSeleccionada) || esConversionFija}
                   requerido
                 />
+
+                {!reservaSeleccionada && !esConversionFija && (
+                  <SelectorPrestatario
+                    modo="nombre"
+                    etiqueta="Buscar prestatario por nombre"
+                    valor={busquedaNombre}
+                    onCambio={(valor) => {
+                      setBusquedaNombre(valor)
+                      actualizar('dni', '')
+                    }}
+                    onSeleccionar={(prestatario) => {
+                      setBusquedaNombre(prestatario.nombre_completo)
+                      actualizar('dni', prestatario.dni)
+                    }}
+                    ayuda="Escribe el nombre y selecciona a la persona; se usará su DNI para verificar su elegibilidad."
+                  />
+                )}
 
                 {esConversionFija && reservaSeleccionada ? (
                   <div className="rounded-xl border border-marca-300 bg-marca-50/50 p-4 space-y-2.5 shadow-xs dark:border-marca-700 dark:bg-superficie-alta">
@@ -996,25 +1075,107 @@ function RegistrarPrestamo() {
                   </h3>
                 </div>
 
-                <Campo
-                  etiqueta="Material del inventario"
-                  opciones={
-                    reservaSeleccionada?.material &&
-                    !materiales.some((m) => String(m.id) === String(reservaSeleccionada.material.id))
-                      ? OPCIONES_MATERIAL([reservaSeleccionada.material, ...materiales])
-                      : OPCIONES_MATERIAL(materiales)
-                  }
-                  valor={formulario.materialId}
-                  onCambio={(evento) => actualizar('materialId', evento.target.value)}
-                  error={
-                    errores.material
-                    || (yaTieneMaterialPrestado
-                      ? 'El prestatario ya tiene un ejemplar en préstamo de este material.'
-                      : undefined)
-                  }
-                  deshabilitado={Boolean(reservaSeleccionada)}
-                  requerido
-                />
+                {reservaSeleccionada ? (
+                  <Campo
+                    etiqueta="Material del inventario"
+                    opciones={
+                      !materiales.some((m) => String(m.id) === String(reservaSeleccionada.material?.id))
+                        ? OPCIONES_MATERIAL([reservaSeleccionada.material, ...materiales])
+                        : OPCIONES_MATERIAL(materiales)
+                    }
+                    valor={formulario.materialId}
+                    onCambio={(evento) => actualizar('materialId', evento.target.value)}
+                    error={errores.material}
+                    deshabilitado
+                    requerido
+                  />
+                ) : (
+                  <div className="relative" ref={referenciaBusquedaMaterial}>
+                    <label
+                      htmlFor="buscar-material-prestamo"
+                      className="block text-sm font-semibold text-texto"
+                    >
+                      Material del inventario <span aria-hidden="true" className="text-error">*</span>
+                    </label>
+                    <div className="relative mt-1">
+                      <Search
+                        aria-hidden="true"
+                        className="pointer-events-none absolute left-3 top-2.5 size-4 text-texto-suave"
+                      />
+                      <input
+                        id="buscar-material-prestamo"
+                        type="search"
+                        value={busquedaMaterial}
+                        onChange={(evento) => manejarBusquedaMaterial(evento.target.value)}
+                        onFocus={() => setSugerenciasMaterialAbiertas(Boolean(busquedaMaterial.trim()))}
+                        placeholder="Escribe el nombre o código del material…"
+                        role="combobox"
+                        aria-autocomplete="list"
+                        aria-expanded={sugerenciasMaterialAbiertas && sugerenciasMaterial.length > 0}
+                        aria-controls="sugerencias-material-prestamo"
+                        aria-invalid={Boolean(errores.material)}
+                        autoComplete="off"
+                        className={`w-full rounded-lg border bg-white py-2 pl-9 pr-3 text-sm text-texto shadow-xs transition focus:outline-none focus:ring-2 focus:ring-acento-500/20 dark:bg-superficie ${
+                          errores.material
+                            ? 'border-error focus:border-error'
+                            : 'border-borde focus:border-acento-500'
+                        }`}
+                      />
+                    </div>
+                    {sugerenciasMaterialAbiertas && sugerenciasMaterial.length > 0 && (
+                      <ul
+                        id="sugerencias-material-prestamo"
+                        role="listbox"
+                        aria-label="Materiales disponibles"
+                        className="absolute left-0 right-0 top-full z-40 mt-1 max-h-60 divide-y divide-borde overflow-y-auto rounded-xl border border-borde bg-white shadow-2xl ring-1 ring-black/5 dark:bg-superficie"
+                      >
+                        {sugerenciasMaterial.map((material) => (
+                          <li key={material.id} role="option" aria-selected="false">
+                            <button
+                              type="button"
+                              onMouseDown={(evento) => evento.preventDefault()}
+                              onClick={() => seleccionarMaterial(material)}
+                              className="grid w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2.5 px-3.5 py-2.5 text-left transition-colors hover:bg-acento-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-acento-600 focus-visible:outline-offset-[-2px] dark:hover:bg-acento-500/10"
+                            >
+                              <span className="rounded-md border border-borde/40 bg-superficie-alta px-2 py-0.5 font-mono text-xs font-bold text-texto">
+                                {material.codigo_material || material.codigo_inventario}
+                              </span>
+                              <span className="min-w-0">
+                                <span className="block truncate text-sm font-semibold text-texto">
+                                  {material.nombre}
+                                </span>
+                                <span className="block text-xs text-texto-suave">
+                                  {material.unidades_disponibles ?? 0} unidades disponibles
+                                  {Number(material.resumen_instancias?.reservado) > 0
+                                    ? ` · ${material.resumen_instancias.reservado} con reservas futuras`
+                                    : ''}
+                                </span>
+                              </span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {sugerenciasMaterialAbiertas && busquedaMaterial.trim() && sugerenciasMaterial.length === 0 && (
+                      <p
+                        role="status"
+                        className="absolute left-0 right-0 top-full z-40 mt-1 rounded-xl border border-borde bg-white px-3.5 py-3 text-sm text-texto-suave shadow-xl dark:bg-superficie"
+                      >
+                        No se encontraron materiales disponibles con ese nombre o código.
+                      </p>
+                    )}
+                    {(errores.material || yaTieneMaterialPrestado) && (
+                      <p className="mt-1 text-xs text-error" role="alert">
+                        {errores.material || 'El prestatario ya tiene un ejemplar en préstamo de este material.'}
+                      </p>
+                    )}
+                    {!errores.material && !yaTieneMaterialPrestado && (
+                      <p className="mt-1 text-xs text-texto-suave">
+                        Busca por nombre o código y selecciona una opción.
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 {mostrarControlExcepcion && (
                   <label

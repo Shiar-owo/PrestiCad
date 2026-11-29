@@ -133,8 +133,8 @@ def calcular_puntos_sugeridos_por_precio(precio):
 def tier_minimo_sugerido_por_precio(precio):
     """Sugiere el Tier mínimo según el precio del material.
 
-    Hasta S/ 50 se sugiere Restringido; entre S/ 50.01 y S/ 200, Estándar;
-    por encima de S/ 200, Avanzado. Devuelve None si el precio no es válido.
+    Hasta S/ 100 se sugiere Restringido; entre S/ 100.01 y S/ 400, Estándar;
+    por encima de S/ 400, Avanzado. Devuelve None si el precio no es válido.
     """
     if precio is None or precio == "" or isinstance(precio, bool):
         return None

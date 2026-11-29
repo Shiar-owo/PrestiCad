@@ -292,7 +292,7 @@ class RegistrarMaterialServiceTestCase(TestCase):
 
     def test_guarda_la_ficha_tecnica(self):
         material = registrar_material(
-            precio=Decimal("50.01"),
+            precio=Decimal("450.00"),
             **self._datos_validos(
                 marca="Epson", modelo="EB-X05", numero_serie="XPS123", es_alto_valor=True
             )
@@ -436,7 +436,7 @@ class ParametrosReputacionPorDefectoTestCase(TestCase):
 
     def test_aplica_los_defaults_configurados(self):
         material = registrar_material(
-            precio=Decimal("50.01"),
+            precio=Decimal("150.00"),
             nombre="Cable HDMI", codigo_material="OBJ-001", tipo="objeto"
         )
 
@@ -456,21 +456,21 @@ class ParametrosReputacionPorDefectoTestCase(TestCase):
             "deduccion_dano_total": 4,
         }
     )
-    def test_los_defaults_son_configurables(self):
+    def test_la_sugerencia_de_puntos_por_precio_prevalece_sobre_defaults(self):
         material = registrar_material(
-            precio=Decimal("50.01"),
+            precio=Decimal("150.00"),
             nombre="Cable HDMI", codigo_material="OBJ-001", tipo="objeto"
         )
 
         self.assertEqual(material.tier_minimo_requerido, "estandar")
-        self.assertEqual(material.bonificacion_tiempo, 1)
-        self.assertEqual(material.deduccion_tardanza, 2)
-        self.assertEqual(material.deduccion_dano_parcial, 3)
-        self.assertEqual(material.deduccion_dano_total, 4)
+        self.assertEqual(material.bonificacion_tiempo, 15)
+        self.assertEqual(material.deduccion_tardanza, 10)
+        self.assertEqual(material.deduccion_dano_parcial, 30)
+        self.assertEqual(material.deduccion_dano_total, 60)
 
     def test_lo_parametrizado_gana_sobre_el_default(self):
         material = registrar_material(
-            precio=Decimal("50.01"),
+            precio=Decimal("150.00"),
             nombre="Microscopio",
             codigo_material="EQ-002",
             tipo="equipo",
@@ -486,14 +486,14 @@ class ParametrosReputacionPorDefectoTestCase(TestCase):
             settings.MATERIALES_REPUTACION_DEFAULTS["estandar"]["deduccion_tardanza"],
         )
 
-    def test_los_costos_no_tienen_default(self):
+    def test_costo_reparacion_no_tiene_default_y_reposicion_usa_precio(self):
         material = registrar_material(
             precio=Decimal("50.01"),
             nombre="Cable HDMI", codigo_material="OBJ-001", tipo="objeto"
         )
 
         self.assertIsNone(material.costo_reparacion)
-        self.assertIsNone(material.costo_reposicion)
+        self.assertEqual(material.costo_reposicion, Decimal("50.01"))
 
     def test_parametros_por_defecto_devuelve_una_copia(self):
         defaults = parametros_reputacion_por_defecto()
@@ -2502,13 +2502,16 @@ class CalculoPuntosPorRangoPrecioTestCase(EscenariosDeMaterialApi):
         casos = [
             ("PREC-01", Decimal("35.00"), False, "restringido", (10, 5, 15, 30)),
             ("PREC-02", Decimal("50.00"), False, "restringido", (10, 5, 15, 30)),
-            ("PREC-03", Decimal("50.01"), False, "estandar", (15, 10, 30, 60)),
-            ("PREC-04", Decimal("180.00"), False, "estandar", (15, 10, 30, 60)),
-            ("PREC-05", Decimal("200.00"), False, "estandar", (15, 10, 30, 60)),
-            ("PREC-06", Decimal("200.01"), True, "avanzado", (20, 15, 45, 90)),
-            ("PREC-07", Decimal("350.00"), True, "avanzado", (20, 15, 45, 90)),
-            ("PREC-08", Decimal("1200.00"), True, "avanzado", (25, 20, 65, 130)),
-            ("PREC-09", Decimal("2500.00"), True, "avanzado", (30, 25, 90, 180)),
+            ("PREC-03", Decimal("50.01"), False, "restringido", (15, 10, 30, 60)),
+            ("PREC-04", Decimal("100.00"), False, "restringido", (15, 10, 30, 60)),
+            ("PREC-05", Decimal("100.01"), False, "estandar", (15, 10, 30, 60)),
+            ("PREC-06", Decimal("180.00"), False, "estandar", (15, 10, 30, 60)),
+            ("PREC-07", Decimal("200.00"), False, "estandar", (15, 10, 30, 60)),
+            ("PREC-08", Decimal("200.01"), False, "estandar", (20, 15, 45, 90)),
+            ("PREC-09", Decimal("400.00"), False, "estandar", (20, 15, 45, 90)),
+            ("PREC-10", Decimal("400.01"), True, "avanzado", (20, 15, 45, 90)),
+            ("PREC-11", Decimal("1200.00"), True, "avanzado", (25, 20, 65, 130)),
+            ("PREC-12", Decimal("2500.00"), True, "avanzado", (30, 25, 90, 180)),
         ]
         for codigo, precio, alto_valor, tier, (bonif, tard, parcial, total) in casos:
             with self.subTest(codigo=codigo, precio=precio):
@@ -2529,10 +2532,13 @@ class CalculoPuntosPorRangoPrecioTestCase(EscenariosDeMaterialApi):
         casos = [
             (Decimal("0.00"), "restringido"),
             (Decimal("50.00"), "restringido"),
-            (Decimal("50.01"), "estandar"),
+            (Decimal("50.01"), "restringido"),
+            (Decimal("100.00"), "restringido"),
+            (Decimal("100.01"), "estandar"),
             (Decimal("200.00"), "estandar"),
-            (Decimal("200.01"), "avanzado"),
-            ("350.00", "avanzado"),
+            (Decimal("400.00"), "estandar"),
+            (Decimal("400.01"), "avanzado"),
+            ("450.00", "avanzado"),
         ]
         for precio, tier in casos:
             with self.subTest(precio=precio):
@@ -2542,24 +2548,24 @@ class CalculoPuntosPorRangoPrecioTestCase(EscenariosDeMaterialApi):
             with self.subTest(invalido=invalido):
                 self.assertIsNone(tier_minimo_sugerido_por_precio(invalido))
 
-    def test_registrar_material_respeta_tier_explicito_entre_50_y_200(self):
+    def test_registrar_material_respeta_tier_explicito_entre_100_y_400(self):
         material = registrar_material(
             nombre="Cámara intermedia",
             codigo_material="PREC-EXPLICITO-01",
             tipo="equipo",
-            precio=Decimal("150.00"),
+            precio=Decimal("250.00"),
             tier_minimo_requerido="estandar",
         )
 
         self.assertFalse(material.es_alto_valor)
         self.assertEqual(material.tier_minimo_requerido, "estandar")
 
-    def test_registrar_material_fuerza_avanzado_sobre_200_aunque_se_indique_otro_tier(self):
+    def test_registrar_material_fuerza_avanzado_sobre_400_aunque_se_indique_otro_tier(self):
         material = registrar_material(
             nombre="Equipo costoso",
             codigo_material="PREC-EXPLICITO-02",
             tipo="equipo",
-            precio=Decimal("250.00"),
+            precio=Decimal("450.00"),
             tier_minimo_requerido="estandar",
         )
 
@@ -2653,18 +2659,18 @@ class CalculoPuntosPorRangoPrecioTestCase(EscenariosDeMaterialApi):
         )
         self.assertEqual(material.tier_minimo_requerido, "restringido")
 
-        material = actualizar_material(material.id, precio=Decimal("60.00"))
+        material = actualizar_material(material.id, precio=Decimal("120.00"))
         self.assertEqual(material.tier_minimo_requerido, "estandar")
         self.assertFalse(material.es_alto_valor)
 
         material = actualizar_material(
             material.id,
-            precio=Decimal("100.00"),
+            precio=Decimal("250.00"),
             tier_minimo_requerido="estandar",
         )
         self.assertEqual(material.tier_minimo_requerido, "estandar")
 
-        material = actualizar_material(material.id, precio=Decimal("250.00"))
+        material = actualizar_material(material.id, precio=Decimal("450.00"))
         self.assertEqual(material.tier_minimo_requerido, "avanzado")
         self.assertTrue(material.es_alto_valor)
 
@@ -2685,7 +2691,7 @@ class CalculoPuntosPorRangoPrecioTestCase(EscenariosDeMaterialApi):
             self.LIST_URL,
             self._payload_valido(
                 codigo_material="API-PREC-01",
-                precio="350.00",
+                precio="450.00",
             ),
             format="json",
         )
@@ -2702,7 +2708,7 @@ class CalculoPuntosPorRangoPrecioTestCase(EscenariosDeMaterialApi):
             self.LIST_URL,
             self._payload_valido(
                 codigo_material="API-PREC-02",
-                precio="350.00",
+                precio="450.00",
                 bonificacion_tiempo=35,
             ),
             format="json",

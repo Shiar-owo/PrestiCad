@@ -93,19 +93,15 @@ La creación es idempotente: si las cuentas ya existen, no se restablecen sus co
 
 No se necesita ejecutar otro comando. Al arrancar, el backend crea las cuentas de prestatario, administrador y gestor. En una base vacía, el inventario y los préstamos permanecen vacíos.
 
-#### Modo 2: escenario completo de demostración
+#### Modo 2: usuarios de la clase
 
-Con el backend en ejecución, carga usuarios con distintos niveles de reputación, materiales y ejemplares con imágenes, préstamos activos, una garantía pendiente y un historial de devolución con tardanza y daño parcial:
-
-```bash
-docker compose exec backend python manage.py cargar_datos_demo
-```
-
-El inventario de ejemplo contiene una laptop con Windows 11, unas gafas de realidad virtual Meta Quest 2, una calculadora científica Casio y el libro *C++ Programming Language*. El comando es repetible y usa la contraseña `PresticadDemo2026!` para las cuentas demo. Copia las imágenes de ejemplo a `backend/media/inventario/`. Para recrear los préstamos demo y sus devoluciones y garantías asociadas, ejecuta:
+Con el backend en ejecución, carga el padrón de 48 alumnos y cinco docentes. También conserva las dos cuentas administrativas de demostración. Esta fase crea únicamente usuarios:
 
 ```bash
-docker compose exec backend python manage.py cargar_datos_demo --reiniciar
+docker compose exec backend python manage.py cargar_demo_clase
 ```
+
+Los correos disponibles se conservan; los demás se generan con el patrón institucional UNSA. Los DNIs son genéricos y los teléfonos quedan vacíos. Usa `CONTRASENA_USUARIOS_PRUEBA` si está configurada; de lo contrario, en desarrollo usa la contraseña de demo inicial. El comando es repetible.
 
 El comando `crear_usuarios_prueba` solo crea las cuentas iniciales; no borra datos ya existentes. Para probar el modo de solo cuentas desde cero, usa una base de datos vacía.
 

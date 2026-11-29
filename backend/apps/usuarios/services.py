@@ -276,12 +276,11 @@ def actualizar_perfil(
 
     if telefono is not None:
         telefono_limpio = telefono.strip()
-        if telefono_limpio:
-            try:
-                telefono_limpio = validar_y_normalizar_telefono(telefono_limpio, default_region="PE", obligatorio=False)
-            except Exception as exc:
-                mensaje = exc.detail[0] if hasattr(exc, "detail") and isinstance(exc.detail, list) else str(exc)
-                raise UsuariosError("telefono", str(mensaje))
+        try:
+            telefono_limpio = validar_y_normalizar_telefono(telefono_limpio, default_region="PE", obligatorio=True)
+        except Exception as exc:
+            mensaje = exc.detail[0] if hasattr(exc, "detail") and isinstance(exc.detail, list) else str(exc)
+            raise UsuariosError("telefono", str(mensaje))
         usuario.telefono = telefono_limpio
         campos_actualizados.append("telefono")
 

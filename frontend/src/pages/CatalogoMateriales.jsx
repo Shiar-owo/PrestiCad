@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 
 import { api } from '../api/client'
@@ -18,36 +18,63 @@ function CatalogoMateriales({ onSeleccionarMaterial }) {
   const [pagina, setPagina] = useState(1)
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState('')
-  const [filtros, setFiltros] = useState({ q: '', categoria: '', tierMinimo: '' })
+  const [q, setQ] = useState('')
+  const [categoria, setCategoria] = useState('')
+  const [tierMinimo, setTierMinimo] = useState('')
   const [materialFicha, setMaterialFicha] = useState(null)
+  const solicitudRef = useRef(0)
+  const qAnteriorRef = useRef(q)
 
+  // Búsqueda reactiva: debounce 300 ms en texto, inmediato en selects o al limpiar
   useEffect(() => {
-    buscarMateriales(filtros, 1)
-  }, [])
+    const cambioTexto = q !== qAnteriorRef.current
+    qAnteriorRef.current = q
+    const delay = cambioTexto && q ? 300 : 0
+    if (delay === 0) {
+      ejecutarBusqueda({ q, categoria, tierMinimo, pagina: 1 })
+      setPagina(1)
+      return undefined
+    }
+    const temporizador = setTimeout(() => {
+      ejecutarBusqueda({ q, categoria, tierMinimo, pagina: 1 })
+      setPagina(1)
+    }, delay)
+    return () => clearTimeout(temporizador)
+  }, [q, categoria, tierMinimo])
 
-  async function buscarMateriales(nuevosFiltros, nuevaPagina = 1) {
+  async function ejecutarBusqueda({ q: busq, categoria: cat, tierMinimo: tier, pagina: pag = 1 }) {
+    const idSolicitud = ++solicitudRef.current
     setCargando(true)
     setError('')
-    setFiltros(nuevosFiltros)
-
     try {
       const params = new URLSearchParams()
-      if (nuevosFiltros.q) params.set('q', nuevosFiltros.q)
-      if (nuevosFiltros.categoria) params.set('categoria', nuevosFiltros.categoria)
-      if (nuevosFiltros.tierMinimo) params.set('tier_minimo', nuevosFiltros.tierMinimo)
-      params.set('page', String(nuevaPagina))
+      if (busq) params.set('q', busq.trim())
+      if (cat) params.set('categoria', cat)
+      if (tier) params.set('tier_minimo', tier)
+      params.set('page', String(pag))
       params.set('page_size', '25')
-
-      const queryString = params.toString() ? `?${params.toString()}` : ''
-      const datos = await api.get(`/materiales/buscar/${queryString}`)
+      const datos = await api.get(`/materiales/buscar/?${params}`)
+      if (idSolicitud !== solicitudRef.current) return
       setMateriales(Array.isArray(datos.results) ? datos.results : [])
       setTotal(Number(datos.count) || 0)
-      setPagina(nuevaPagina)
     } catch {
+      if (idSolicitud !== solicitudRef.current) return
       setError('No se pudo cargar la lista de materiales. Por favor, inténtalo nuevamente.')
     } finally {
-      setCargando(false)
+      if (idSolicitud === solicitudRef.current) setCargando(false)
     }
+  }
+
+  function manejarLimpiar() {
+    setQ('')
+    setCategoria('')
+    setTierMinimo('')
+    setPagina(1)
+  }
+
+  function manejarCambioPagina(nuevaPagina) {
+    setPagina(nuevaPagina)
+    ejecutarBusqueda({ q, categoria, tierMinimo, pagina: nuevaPagina })
   }
 
   function manejarSeleccionarMaterial(material) {
@@ -66,7 +93,16 @@ function CatalogoMateriales({ onSeleccionarMaterial }) {
         </p>
       </header>
 
-      <BarraBusqueda cargando={cargando} valoresIniciales={filtros} onBuscar={buscarMateriales} />
+      <BarraBusqueda
+        cargando={cargando}
+        q={q}
+        categoria={categoria}
+        tierMinimo={tierMinimo}
+        onCambioQ={setQ}
+        onCambioCategoria={setCategoria}
+        onCambioTier={setTierMinimo}
+        onLimpiar={manejarLimpiar}
+      />
 
       <ResultadosMateriales
         materiales={materiales}
@@ -75,7 +111,7 @@ function CatalogoMateriales({ onSeleccionarMaterial }) {
         error={error}
         onSeleccionarMaterial={manejarSeleccionarMaterial}
       />
-      {!cargando && !error && <ControlesPaginacion pagina={pagina} total={total} onCambiar={(n) => buscarMateriales(filtros, n)} cargando={cargando} />}
+      {!cargando && !error && <ControlesPaginacion pagina={pagina} total={total} onCambiar={manejarCambioPagina} cargando={cargando} />}
 
       {materialFicha && (
         <FichaTecnicaModal

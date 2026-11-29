@@ -253,7 +253,7 @@ class PerfilUsuarioSerializer(serializers.Serializer):
     email = serializers.EmailField()
     email_secundario = serializers.EmailField(allow_blank=True, required=False, default="")
     dni = serializers.CharField()
-    telefono = serializers.CharField(allow_blank=True)
+    telefono = serializers.CharField()
     telefono_secundario = serializers.CharField(allow_blank=True, required=False, default="")
     telefono_terciario = serializers.CharField(allow_blank=True, required=False, default="")
     tipo = serializers.ChoiceField(choices=TIPOS_USUARIO)
@@ -286,7 +286,12 @@ class ActualizarPerfilSerializer(RechazarCamposNoPermitidosMixin, serializers.Se
     contrato y son rechazados automáticamente si se intentan enviar.
     """
 
-    telefono = serializers.CharField(max_length=30, required=False, allow_blank=True)
+    telefono = serializers.CharField(
+        max_length=30,
+        required=False,
+        allow_blank=False,
+        error_messages={"blank": "El teléfono principal es obligatorio."},
+    )
     telefono_secundario = serializers.CharField(max_length=30, required=False, allow_blank=True)
     telefono_terciario = serializers.CharField(max_length=30, required=False, allow_blank=True)
     email_secundario = serializers.EmailField(
@@ -302,9 +307,7 @@ class ActualizarPerfilSerializer(RechazarCamposNoPermitidosMixin, serializers.Se
     eliminar_foto_perfil = serializers.BooleanField(required=False)
 
     def validate_telefono(self, value):
-        if not value or not str(value).strip():
-            return ""
-        return validar_y_normalizar_telefono(value, default_region="PE", obligatorio=False)
+        return validar_y_normalizar_telefono(value, default_region="PE", obligatorio=True)
 
     def validate_telefono_secundario(self, value):
         if not value or not str(value).strip():

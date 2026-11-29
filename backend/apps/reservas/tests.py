@@ -132,6 +132,7 @@ def crear_usuario(email, dni, rol="prestatario", **cambios):
         apellido="Torres",
         email=email,
         dni=dni,
+        telefono="987654321",
         tipo="estudiante",
         facultad="Ingeniería",
         password="ClaveSegura123!",

@@ -61,7 +61,7 @@ function MiniaturaMaterialReserva({ material }) {
   )
 }
 
-export default function ColaReservas() {
+export default function ColaReservas({ modo = 'todas' }) {
   useTituloPagina('Reservas')
   const { usuario } = useContext(SesionContext)
   const navigate = useNavigate()
@@ -366,7 +366,7 @@ export default function ColaReservas() {
       </header>
 
       {/* Selector y buscador de material */}
-      <Tarjeta className="space-y-4 p-5 sm:p-6">
+      <Tarjeta id="disponibilidad" className="space-y-4 p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borde pb-3">
           <div>
             <h3 className="text-base font-bold text-texto">Filtrar reservas</h3>
@@ -595,7 +595,7 @@ export default function ColaReservas() {
       {!cargandoCola && cola && (
         <div className="space-y-6">
           {/* Resumen del material y ejemplares libres o vista general */}
-          <Tarjeta className="space-y-5 p-5 sm:p-6">
+          {modo !== 'disponibilidad' && <Tarjeta className="space-y-5 p-5 sm:p-6">
             <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
               <div className="flex min-w-0 items-start gap-4">
                 {cola.material && (
@@ -690,10 +690,10 @@ export default function ColaReservas() {
                 )}
               </div>
             )}
-          </Tarjeta>
+          </Tarjeta>}
 
           {/* Calendario de disponibilidad del material seleccionado */}
-          {materialIdSeleccionado && (
+          {modo === 'disponibilidad' && materialIdSeleccionado && (
             <Tarjeta className="space-y-4 p-5 sm:p-6">
               <div className="flex items-start gap-3 border-b border-borde pb-3">
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-acento-100 text-acento-700 dark:bg-acento-500/15 dark:text-acento-300">
@@ -713,7 +713,7 @@ export default function ColaReservas() {
           )}
 
           {/* Excepciones académicas pendientes de revisión */}
-          <section aria-labelledby="subtitulo-excepciones" className="space-y-3">
+          {(modo === 'todas' || modo === 'solicitudes') && <section id="solicitudes-pendientes" aria-labelledby="subtitulo-excepciones" className="scroll-mt-6 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-borde pb-3">
             <h3
               id="subtitulo-excepciones"
@@ -859,10 +859,10 @@ export default function ColaReservas() {
               onCambiar={setPaginaExcepciones}
               cargando={cargandoCola}
             />
-          </section>
+          </section>}
 
           {/* Reservas confirmadas vigentes */}
-          <section aria-labelledby="subtitulo-confirmadas" className="space-y-3">
+          {(modo === 'todas' || modo === 'confirmadas') && <section id="reservas-confirmadas" aria-labelledby="subtitulo-confirmadas" className="scroll-mt-6 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-borde pb-3">
             <h3
               id="subtitulo-confirmadas"
@@ -978,7 +978,7 @@ export default function ColaReservas() {
               onCambiar={setPaginaConfirmadas}
               cargando={cargandoCola}
             />
-          </section>
+          </section>}
         </div>
       )}
     </section>

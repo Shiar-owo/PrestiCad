@@ -37,11 +37,10 @@ export function SeccionGestionPrestamosLayout() {
   const location = useLocation()
   const opcionesDisponibles = obtenerOpcionesGestionPrestamos(usuario?.rol)
   const esIndex = location.pathname.replace(/\/+$/, '') === '/panel/gestion-prestamos'
-  const esColaReservas = location.pathname.replace(/\/+$/, '') === '/panel/cola-reservas'
 
   return (
     <div className="space-y-6">
-      {!esColaReservas && <div className="overflow-hidden rounded-2xl border border-borde bg-superficie shadow-sm">
+      <div className="overflow-hidden rounded-2xl border border-borde bg-superficie shadow-sm">
         <div className="flex flex-col gap-4 p-5 sm:p-6 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-start gap-3">
             <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-marca-600/15 text-marca-700 dark:bg-marca-500/15 dark:text-marca-300">
@@ -77,7 +76,7 @@ export function SeccionGestionPrestamosLayout() {
             </nav>
           )}
         </div>
-      </div>}
+      </div>
 
       <Outlet />
     </div>

@@ -12,6 +12,7 @@ import MisPrestamos from '../prestamos/MisPrestamos'
 import MisReservas from '../pages/MisReservas'
 import ReservarMaterial from '../pages/ReservarMaterial'
 import ColaReservas from '../pages/ColaReservas'
+import GestionarReservas, { SeccionGestionReservasLayout } from '../pages/GestionarReservas'
 import HistorialPrestamos from '../prestamos/HistorialPrestamos'
 import HistorialMaterial from '../prestamos/HistorialMaterial'
 import Materiales from '../pages/Materiales'
@@ -151,9 +152,21 @@ function Rutas() {
               </RequerirRol>
             }
           />
-          <Route path="cola-reservas" element={<ColaReservas />} />
           <Route path="historial" element={<HistorialPrestamos />} />
           <Route path="reportes" element={<ReportesDanos />} />
+        </Route>
+        <Route
+          path="cola-reservas"
+          element={
+            <RequerirRol roles={['gestor', 'administrador']}>
+              <SeccionGestionReservasLayout />
+            </RequerirRol>
+          }
+        >
+          <Route index element={<GestionarReservas />} />
+          <Route path="solicitudes" element={<ColaReservas modo="solicitudes" />} />
+          <Route path="confirmadas" element={<ColaReservas modo="confirmadas" />} />
+          <Route path="disponibilidad" element={<ColaReservas modo="disponibilidad" />} />
         </Route>
       </Route>
 

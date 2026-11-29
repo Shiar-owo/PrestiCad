@@ -10,11 +10,12 @@ from django.utils import timezone
 
 from apps.inventario import services as inventario_services
 from apps.inventario.models import InstanciaMaterial, Material
-from apps.prestamos.models import FotoChecklist, Prestamo
+from apps.prestamos.models import Devolucion, FotoChecklist, Prestamo
 from apps.reservas import services as reservas_services
 from apps.reservas.constants import DIAS_LABORABLES
 from apps.reservas.models import DiaNoLaborable, Reserva
 from apps.usuarios.models import Usuario
+from apps.usuarios.services import puntaje_reputacion_ajustado, tier_por_puntaje
 
 
 PRESTAMOS = (
@@ -38,10 +39,19 @@ RESERVAS_EXCEPCIONALES = (
 )
 CHECKLIST = [{"elemento": "Estado general", "observacion": "Ejemplar entregado en buen estado."}]
 PDF_DEMO = b"%PDF-1.4\n% Documento ficticio para escenario de demostracion.\n%%EOF\n"
+HISTORIAL_PRESTAMOS = (
+    ("OBJ-FUT-001", "estandar", 0, "sin_cambios"),
+    ("OBJ-VOL-001", "avanzado", 1, "sin_cambios"),
+    ("EQ-MOU-001", "estandar", 0, "dano_parcial"),
+    ("EQ-SPK-001", "avanzado", 2, "dano_total"),
+    ("EQ-USB-001", "estandar", 0, "sin_cambios"),
+    ("EQ-KEY-001", "avanzado", 1, "dano_parcial"),
+    ("OBJ-BAS-001", "estandar", 0, "sin_cambios"),
+)
 
 
 class Command(BaseCommand):
-    help = "Carga ocho préstamos, tres reservas confirmadas y dos excepciones en espera."
+    help = "Carga préstamos activos e históricos y reservas demo en distintos estados."
 
     @transaction.atomic
     def handle(self, *args, **options):
@@ -58,11 +68,13 @@ class Command(BaseCommand):
         creados_prestamos = self._cargar_prestamos(gestor)
         creadas_confirmadas = self._cargar_reservas_confirmadas()
         creadas_en_espera = self._cargar_excepciones_en_espera()
+        creados_historial, creadas_reservas_historial = self._cargar_historial(gestor)
         self.stdout.write(self.style.SUCCESS(
             "Escenarios listos: "
-            f"{creados_prestamos} préstamos activos, "
+            f"{creados_prestamos} préstamos activos, {creados_historial} préstamos devueltos, "
             f"{creadas_confirmadas} reservas confirmadas y "
-            f"{creadas_en_espera} solicitudes excepcionales en espera creados."
+            f"{creadas_en_espera} solicitudes excepcionales en espera, "
+            f"{creadas_reservas_historial} reservas históricas creadas."
         ))
 
     def _prestatario(self, tier, omitidos=()):
@@ -190,6 +202,156 @@ class Command(BaseCommand):
             creadas += 1
         return creadas
 
+    def _cargar_historial(self, gestor):
+        creados_prestamos = 0
+        creadas_reservas = 0
+        usuarios_usados = set()
+        prestamos_historial = []
+        dias = self._dias_laborables_pasados(len(HISTORIAL_PRESTAMOS))
+
+        for indice, (codigo, tier, dias_tardanza, dano) in enumerate(HISTORIAL_PRESTAMOS):
+            material = Material.objects.filter(codigo_material=codigo).first()
+            if material is None:
+                raise CommandError(f"Falta el artículo demo {codigo}; carga primero el inventario.")
+            usuario = self._prestatario(tier, usuarios_usados)
+            if usuario is None:
+                raise CommandError(f"No hay un alumno demo disponible con reputación {tier}.")
+            usuarios_usados.add(usuario.pk)
+            justificacion = f"[DEMO-HISTORIAL] Préstamo devuelto de {material.codigo_material}."
+            existente = Prestamo.objects.filter(
+                usuario=usuario,
+                material=material,
+                estado="devuelto",
+                checklist_inicial__0__observacion=justificacion,
+            ).first()
+            if existente:
+                prestamos_historial.append((existente, material, usuario))
+                continue
+
+            instancia = InstanciaMaterial.objects.filter(
+                material=material, estado="disponible"
+            ).order_by("codigo_ejemplar").first()
+            if instancia is None:
+                raise CommandError(f"El artículo {codigo} no tiene ejemplares disponibles para el historial.")
+            entrega = timezone.make_aware(datetime.combine(dias[indice], time(10 + indice, 0)))
+            fecha_limite = entrega + timedelta(hours=2)
+            fecha_devolucion = fecha_limite + timedelta(days=dias_tardanza)
+            etiqueta_dano = {
+                "sin_cambios": ("sin_cambios", "Sin daños observados."),
+                "dano_parcial": ("dano_parcial", "Se registra daño parcial para revisión."),
+                "dano_total": ("dano_total", "Se registra daño total para revisión."),
+            }[dano]
+            checklist = [{"elemento": "Estado general", "observacion": "Inspección de entrega de demo."}]
+            snapshot_instancia = self._snapshot_instancia(instancia)
+            snapshot_instancia["estado"] = "prestado"
+            prestamo = Prestamo.objects.create(
+                usuario=usuario,
+                material=material,
+                instancia=instancia,
+                registrado_por=gestor,
+                fecha_entrega=entrega,
+                fecha_limite=fecha_limite,
+                tiempo_prestamo_minutos=120,
+                tiempo_prestamo_dias=1,
+                estado="devuelto",
+                checklist_inicial=[{**checklist[0], "observacion": justificacion}],
+                material_snapshot=self._snapshot_material(material),
+                instancia_snapshot=snapshot_instancia,
+            )
+            resultado = self._resultado_historial(
+                usuario, material, dias_tardanza=dias_tardanza, dano=dano
+            )
+            checklist_final = [{
+                "elemento": "Estado general",
+                "estado": etiqueta_dano[0],
+                "observacion": etiqueta_dano[1],
+            }]
+            reporte = None
+            if dano != "sin_cambios":
+                reporte = SimpleUploadedFile(
+                    "reporte_dano_demo.pdf", PDF_DEMO, content_type="application/pdf"
+                )
+            Devolucion.objects.create(
+                prestamo=prestamo,
+                realizado_por=gestor,
+                fecha_devolucion=fecha_devolucion,
+                checklist_devolucion=checklist_final,
+                resultado=resultado,
+                reporte=reporte,
+            )
+            for fase in ("inicial", "final"):
+                FotoChecklist.objects.create(
+                    prestamo=prestamo,
+                    fase=fase,
+                    indice=0,
+                    elemento="Estado general",
+                    imagen=self._foto_checklist(material),
+                )
+            prestamos_historial.append((prestamo, material, usuario))
+            creados_prestamos += 1
+            if dano != "sin_cambios":
+                instancia.estado = "en_mantenimiento"
+                instancia.save(update_fields=("estado", "updated_at"))
+                inventario_services._sincronizar_estado_material_desde_instancias(material)
+                material.save(update_fields=("estado", "updated_at"))
+
+        # Dos reservas convertidas enlazan a préstamos históricos ya devueltos.
+        for prestamo, material, usuario in prestamos_historial[:2]:
+            justificacion_convertida = f"[DEMO-HISTORIAL] Reserva convertida {material.codigo_material}."
+            if Reserva.objects.filter(justificacion=justificacion_convertida).exists():
+                continue
+            inicio = prestamo.fecha_entrega
+            Reserva.objects.create(
+                usuario=usuario,
+                material=material,
+                instancia=prestamo.instancia,
+                prestamo=prestamo,
+                justificacion=justificacion_convertida,
+                fecha_inicio=inicio,
+                fecha_fin=inicio + timedelta(hours=2),
+                estado="convertida_en_prestamo",
+                fecha_solicitud=inicio - timedelta(days=1),
+                fecha_confirmacion=inicio - timedelta(days=1),
+                fecha_limite_recojo=inicio + timedelta(minutes=30),
+                fecha_recojo=inicio,
+            )
+            creadas_reservas += 1
+
+        reservas_pasadas = (
+            ("EQ-USB-001", "cancelada", "estandar", "Cancelada por el prestatario."),
+            ("EQ-KEY-001", "expirada", "avanzado", "Solicitud en espera vencida."),
+            ("EQ-SPK-001", "rechazada", "estandar", "Documentación académica insuficiente."),
+            ("EQ-ARD-001", "cancelada_por_vencimiento", "avanzado", "El ejemplar no fue recogido dentro del plazo."),
+        )
+        for indice, (codigo, estado, tier, motivo) in enumerate(reservas_pasadas, start=1):
+            material_pasado = Material.objects.filter(codigo_material=codigo).first()
+            usuario_pasado = self._prestatario(tier, usuarios_usados)
+            if material_pasado is None or usuario_pasado is None:
+                raise CommandError(f"No se pudo resolver el registro histórico de {codigo}.")
+            usuarios_usados.add(usuario_pasado.pk)
+            justificacion = f"[DEMO-HISTORIAL] {estado} {codigo}."
+            if Reserva.objects.filter(justificacion=justificacion).exists():
+                continue
+            fecha = dias[-indice]
+            inicio = timezone.make_aware(datetime.combine(fecha, time(13, 0)))
+            Reserva.objects.create(
+                usuario=usuario_pasado,
+                material=material_pasado,
+                justificacion=justificacion,
+                fecha_inicio=inicio,
+                fecha_fin=inicio + timedelta(hours=1),
+                estado=estado,
+                motivo_rechazo=motivo if estado == "rechazada" else "",
+                fecha_solicitud=inicio - timedelta(days=4),
+                fecha_limite_espera=inicio - timedelta(days=1) if estado in ("expirada", "rechazada") else None,
+                fecha_confirmacion=inicio - timedelta(days=1) if estado in ("cancelada", "cancelada_por_vencimiento") else None,
+                fecha_limite_recojo=inicio - timedelta(days=1) if estado in ("cancelada", "cancelada_por_vencimiento") else None,
+                motivo_cancelacion=(motivo if estado in ("cancelada", "cancelada_por_vencimiento") else ""),
+            )
+            creadas_reservas += 1
+
+        return creados_prestamos, creadas_reservas
+
     @staticmethod
     def _proximo_dia_laborable():
         fecha = timezone.localdate() + timedelta(days=1)
@@ -197,6 +359,55 @@ class Command(BaseCommand):
         while fecha.weekday() not in DIAS_LABORABLES or fecha in no_laborables:
             fecha += timedelta(days=1)
         return fecha
+
+    @staticmethod
+    def _dias_laborables_pasados(cantidad):
+        fecha = timezone.localdate() - timedelta(days=1)
+        no_laborables = set(DiaNoLaborable.objects.values_list("fecha", flat=True))
+        resultado = []
+        while len(resultado) < cantidad:
+            if fecha.weekday() in DIAS_LABORABLES and fecha not in no_laborables:
+                resultado.append(fecha)
+            fecha -= timedelta(days=1)
+        return list(reversed(resultado))
+
+    @staticmethod
+    def _resultado_historial(usuario, material, *, dias_tardanza, dano):
+        bonificacion_base = material.bonificacion_tiempo
+        bonificacion = bonificacion_base if dias_tardanza == 0 else 0
+        deduccion_tardanza = material.deduccion_tardanza * dias_tardanza
+        if dano == "dano_parcial":
+            deduccion_dano = material.deduccion_dano_parcial
+            cobro = material.costo_reparacion
+        elif dano == "dano_total":
+            deduccion_dano = material.deduccion_dano_total
+            cobro = material.costo_reposicion
+        else:
+            deduccion_dano = 0
+            cobro = None
+        puntos_delta = bonificacion - deduccion_tardanza - deduccion_dano
+        reputacion_despues = puntaje_reputacion_ajustado(
+            usuario.reputacion_puntaje + puntos_delta
+        )
+        return {
+            "a_tiempo": dias_tardanza == 0,
+            "en_tiempo_gracia": False,
+            "dias_tardanza": dias_tardanza,
+            "bonificacion_base": bonificacion_base,
+            "bonificacion": bonificacion,
+            "tope_semanal_alcanzado": False,
+            "deduccion_tardanza": deduccion_tardanza,
+            "dano": dano,
+            "hay_dano": dano != "sin_cambios",
+            "deduccion_dano_base": deduccion_dano,
+            "deduccion_dano": deduccion_dano,
+            "cobro_economico": str(cobro) if cobro is not None else None,
+            "puntos_delta": puntos_delta,
+            "reputacion_antes": usuario.reputacion_puntaje,
+            "tier_antes": usuario.reputacion_tier,
+            "reputacion_despues": reputacion_despues,
+            "tier_despues": tier_por_puntaje(reputacion_despues),
+        }
 
     @staticmethod
     def _snapshot_material(material):

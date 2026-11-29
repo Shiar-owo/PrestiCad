@@ -15,6 +15,7 @@ TIPOS_MATERIAL = [
 ]
 
 UMBRAL_PRECIO_ALTO_VALOR = 200
+UMBRAL_PRECIO_TIER_RESTRINGIDO = Decimal("50.00")
 
 ESTADOS_MATERIAL = [
     ("disponible", "Disponible"),

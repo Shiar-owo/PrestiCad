@@ -79,31 +79,37 @@ Servicios:
 
 ### Datos de prueba
 
-Al iniciar el backend en desarrollo, se crean automáticamente tres cuentas iniciales. Todas usan la contraseña `PresticadDemo2026!`:
+Al iniciar el backend en desarrollo, se crean automáticamente dos cuentas administrativas iniciales. Ambas usan la contraseña `PresticadDemo2026!`:
 
 | Rol | Correo |
 |-----|--------|
-| Prestatario | `prestatario@presticad.test` |
 | Administrador | `administrador@presticad.test` |
 | Gestor de Almacén | `gestor@presticad.test` |
 
-La creación es idempotente: si las cuentas ya existen, no se restablecen sus contraseñas ni roles. Estas credenciales públicas son solo para desarrollo local; nunca deben usarse en producción.
+La creación es idempotente: si las cuentas ya existen, no se restablecen sus contraseñas ni roles. Estas credenciales públicas son solo para desarrollo local; nunca deben usarse en producción. Los alumnos y docentes de la clase tienen el rol prestatario.
 
-#### Modo 1: solo cuentas iniciales
+#### Carga completa de la demo
 
-No se necesita ejecutar otro comando. Al arrancar, el backend crea las cuentas de prestatario, administrador y gestor. En una base vacía, el inventario y los préstamos permanecen vacíos.
-
-#### Modo 2: usuarios de la clase
-
-Con el backend en ejecución, carga el padrón de 48 alumnos y cinco docentes. También conserva las dos cuentas administrativas de demostración. Esta fase crea únicamente usuarios:
+Con el backend en ejecución, carga los 48 alumnos, cinco docentes, las cuentas administrativas y los artículos con sus imágenes y ejemplares:
 
 ```bash
-docker compose exec backend python manage.py cargar_demo_clase
+docker compose exec backend sh -c 'python manage.py cargar_demo_clase && python manage.py crear_usuarios_prueba && python manage.py cargar_inventario_demo'
 ```
 
-Los correos disponibles se conservan; los demás se generan con el patrón institucional UNSA. Los DNIs son genéricos y los teléfonos quedan vacíos. Usa `CONTRASENA_USUARIOS_PRUEBA` si está configurada; de lo contrario, en desarrollo usa la contraseña de demo inicial. El comando es repetible.
+Los correos disponibles se conservan; los demás se generan con el patrón institucional UNSA. Los DNIs son genéricos y los teléfonos quedan vacíos. Usa `CONTRASENA_USUARIOS_PRUEBA` si está configurada; de lo contrario, en desarrollo usa la contraseña de demo inicial. Los comandos de carga se pueden volver a ejecutar: los usuarios se actualizan y los artículos ya existentes se omiten.
 
-El comando `crear_usuarios_prueba` solo crea las cuentas iniciales; no borra datos ya existentes. Para probar el modo de solo cuentas desde cero, usa una base de datos vacía.
+#### Reiniciar los datos locales
+
+`flush` elimina **todos los registros de la base de datos**, no solo los datos de demo. Conserva las tablas y migraciones; no elimina los archivos locales de `backend/media/`. Úsalo solo si quieres reiniciar por completo la base local.
+
+Con Docker, desde la raíz del proyecto:
+
+```bash
+docker compose exec backend python manage.py migrate
+docker compose exec backend python manage.py flush
+```
+
+Confirma escribiendo `yes`. Luego vuelve a cargar la demo con el comando de carga completa anterior.
 
 ### Procesamiento de Reservas y Vencimientos (Cron)
 

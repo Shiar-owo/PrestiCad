@@ -23,6 +23,13 @@ UNIVERSIDAD_Y_ESCUELA = (
     "Escuela Profesional de Ciencia de la Computación"
 )
 CARRERA = "Ciencia de la Computación"
+PUNTAJES_DEMO = (-180, -75, -20, 0, 45, 120, 205, 280)
+
+
+def perfil_reputacion(indice):
+    puntaje = PUNTAJES_DEMO[(indice - 1) % len(PUNTAJES_DEMO)]
+    tier = "restringido" if puntaje < -50 else "avanzado" if puntaje > 200 else "estandar"
+    return puntaje, tier
 
 class Command(BaseCommand):
     help = "Carga los 48 alumnos y cinco docentes de la demo."
@@ -65,8 +72,8 @@ class Command(BaseCommand):
                 "dni": str(99000000 + indice),
                 "tipo": "alumno",
                 "rol": "prestatario",
-                "puntaje": 0,
-                "tier": "estandar",
+                "puntaje": perfil_reputacion(indice)[0],
+                "tier": perfil_reputacion(indice)[1],
             }
             for indice, (nombre, apellido) in enumerate(ALUMNOS, start=1)
         )
@@ -78,8 +85,8 @@ class Command(BaseCommand):
                 "dni": str(99000048 + indice),
                 "tipo": "docente",
                 "rol": "prestatario",
-                "puntaje": 0,
-                "tier": "estandar",
+                "puntaje": perfil_reputacion(len(ALUMNOS) + indice)[0],
+                "tier": perfil_reputacion(len(ALUMNOS) + indice)[1],
             }
             for indice, (nombre, apellido, email) in enumerate(DOCENTES, start=1)
         )

@@ -783,7 +783,6 @@ git diff --check
 - Concurrencia con `TransactionTestCase`.
 - Integración inventario-reservas-préstamos.
 - Frontend con Vitest para helpers y presentación.
-- Prueba manual con `cargar_datos_demo`.
 
 ---
 

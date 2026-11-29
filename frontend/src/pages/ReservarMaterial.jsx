@@ -1,6 +1,6 @@
-import { useContext, useEffect, useMemo, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
-import { ArrowLeft, CalendarCheck, Clock, Download, ShieldAlert } from 'lucide-react'
+import { ArrowLeft, CalendarCheck, Clock, Download, Package, Search, ShieldAlert } from 'lucide-react'
 
 import { api, ErrorApi } from '../api/client'
 import BadgeEstado from '../components/ui/BadgeEstado'
@@ -77,6 +77,9 @@ export default function ReservarMaterial() {
   const [errorCarga, setErrorCarga] = useState('')
 
   const [materialId, setMaterialId] = useState(materialIdParam)
+  const [busquedaMaterial, setBusquedaMaterial] = useState('')
+  const [sugerenciasMaterialAbiertas, setSugerenciasMaterialAbiertas] = useState(false)
+  const contenedorMaterialRef = useRef(null)
   const [justificacion, setJustificacion] = useState('')
   const [instanciaId, setInstanciaId] = useState('')
   const [fechaInicio, setFechaInicio] = useState('')
@@ -140,7 +143,7 @@ export default function ReservarMaterial() {
 
     setCargandoInstancias(true)
     api
-      .get(`/materiales/${materialId}/instancias/?estado=disponible`)
+      .get(`/materiales/${materialId}/instancias/`)
       .then((resultado) => {
         if (!activa) return
         const lista = Array.isArray(resultado)
@@ -148,7 +151,9 @@ export default function ReservarMaterial() {
           : Array.isArray(resultado?.results)
             ? resultado.results
             : []
-        setInstancias(lista)
+        setInstancias(
+          lista.filter((instancia) => !['en_mantenimiento', 'de_baja'].includes(instancia.estado)),
+        )
       })
       .catch(() => {
         if (activa) setInstancias([])
@@ -166,6 +171,59 @@ export default function ReservarMaterial() {
     () => materiales.find((m) => String(m.id) === String(materialId)) || null,
     [materiales, materialId],
   )
+
+  const sugerenciasMaterial = useMemo(() => {
+    const termino = busquedaMaterial.trim().toLowerCase()
+    if (!termino) return []
+    return materiales
+      .filter(
+        (material) =>
+          material.nombre?.toLowerCase().includes(termino) ||
+          material.codigo_material?.toLowerCase().includes(termino),
+      )
+      .slice(0, 8)
+  }, [materiales, busquedaMaterial])
+
+  useEffect(() => {
+    if (!materialSeleccionado) return
+    setBusquedaMaterial(materialSeleccionado.nombre)
+  }, [materialSeleccionado])
+
+  useEffect(() => {
+    function manejarClickFuera(evento) {
+      if (
+        contenedorMaterialRef.current &&
+        !contenedorMaterialRef.current.contains(evento.target)
+      ) {
+        setSugerenciasMaterialAbiertas(false)
+      }
+    }
+
+    function manejarTecla(evento) {
+      if (evento.key === 'Escape') setSugerenciasMaterialAbiertas(false)
+    }
+
+    document.addEventListener('mousedown', manejarClickFuera)
+    document.addEventListener('keydown', manejarTecla)
+    return () => {
+      document.removeEventListener('mousedown', manejarClickFuera)
+      document.removeEventListener('keydown', manejarTecla)
+    }
+  }, [])
+
+  function manejarCambioBusquedaMaterial(valor) {
+    setBusquedaMaterial(valor)
+    setSugerenciasMaterialAbiertas(Boolean(valor.trim()))
+    setMaterialId('')
+    setErrores((actuales) => ({ ...actuales, materialId: '' }))
+  }
+
+  function seleccionarMaterial(material) {
+    setMaterialId(String(material.id))
+    setBusquedaMaterial(material.nombre)
+    setSugerenciasMaterialAbiertas(false)
+    setErrores((actuales) => ({ ...actuales, materialId: '' }))
+  }
 
   const tierUsuario = usuario?.reputacion_tier || 'estandar'
   const maximoReservasActivas = usuario?.maximo_reservas_activas
@@ -661,122 +719,210 @@ export default function ReservarMaterial() {
         <form onSubmit={manejarSubmit} noValidate className="space-y-5">
           <p className="text-xs text-texto-suave">* Campos obligatorios.</p>
 
-          <div>
+          <div className="relative" ref={contenedorMaterialRef}>
             <label
-              htmlFor="select-material-reserva"
+              htmlFor="buscar-material-reserva"
               className="block text-sm font-semibold text-texto"
             >
               Material a solicitar *
             </label>
-            <select
-              id="select-material-reserva"
-              value={materialId}
-              onChange={(e) => {
-                setMaterialId(e.target.value)
-                setErrores((actual) => ({ ...actual, materialId: '' }))
-              }}
-              className="mt-1.5 w-full rounded-lg border border-borde bg-white px-3 py-2 text-sm text-texto dark:bg-superficie"
-            >
-              <option value="">Selecciona un material del catálogo…</option>
-              {materiales.map((mat) => {
-                const disp = mat.unidades_disponibles ?? mat.resumen_instancias?.disponible ?? 0
-                const tierMat = ETIQUETAS_TIER[mat.tier_minimo_requerido] || mat.tier_minimo_requerido
-                return (
-                  <option key={mat.id} value={mat.id}>
-                    {mat.nombre} ({mat.codigo_material}) — {disp} de {mat.stock}{' '}
-                    {mat.stock === 1 ? 'ejemplar' : 'ejemplares'} disponibles · Tier mín: {tierMat}
-                  </option>
-                )
-              })}
-            </select>
+            <div className="relative mt-1.5">
+              <Search
+                aria-hidden="true"
+                className="pointer-events-none absolute left-3 top-2.5 size-4 text-texto-suave"
+              />
+              <input
+                id="buscar-material-reserva"
+                type="search"
+                value={busquedaMaterial}
+                onChange={(evento) => manejarCambioBusquedaMaterial(evento.target.value)}
+                onFocus={() =>
+                  setSugerenciasMaterialAbiertas(Boolean(busquedaMaterial.trim()))
+                }
+                placeholder="Escribe el nombre o código del material…"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={
+                  sugerenciasMaterialAbiertas && sugerenciasMaterial.length > 0
+                }
+                aria-controls="sugerencias-materiales-reserva"
+                autoComplete="off"
+                className="w-full rounded-lg border border-borde bg-white py-2 pl-9 pr-3 text-sm text-texto shadow-xs transition focus:border-acento-500 focus:outline-none focus:ring-2 focus:ring-acento-500/20 dark:bg-superficie"
+              />
+            </div>
+            {sugerenciasMaterialAbiertas && sugerenciasMaterial.length > 0 && (
+              <ul
+                id="sugerencias-materiales-reserva"
+                role="listbox"
+                aria-label="Materiales coincidentes"
+                className="absolute left-0 right-0 top-full z-40 mt-1 max-h-60 divide-y divide-borde overflow-y-auto rounded-xl border border-borde bg-white shadow-2xl ring-1 ring-black/5 dark:bg-superficie"
+              >
+                {sugerenciasMaterial.map((material) => {
+                  const disponibles =
+                    material.unidades_disponibles ??
+                    material.resumen_instancias?.disponible ??
+                    0
+                  const tier =
+                    ETIQUETAS_TIER[material.tier_minimo_requerido] ||
+                    material.tier_minimo_requerido
+                  return (
+                    <li key={material.id} role="option" aria-selected="false">
+                      <button
+                        type="button"
+                        onMouseDown={(evento) => evento.preventDefault()}
+                        onClick={() => seleccionarMaterial(material)}
+                        className="grid w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2.5 px-3.5 py-2.5 text-left transition-colors hover:bg-acento-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-acento-600 focus-visible:outline-offset-[-2px] dark:hover:bg-acento-500/10"
+                      >
+                        <span className="rounded-md border border-borde/40 bg-superficie-alta px-2 py-0.5 font-mono text-xs font-bold text-texto">
+                          {material.codigo_material}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm font-semibold text-texto">
+                            {material.nombre}
+                          </span>
+                          <span className="block text-xs text-texto-suave">
+                            {disponibles} de {material.stock}{' '}
+                            {material.stock === 1 ? 'ejemplar' : 'ejemplares'} disponibles
+                            {' · Tier mínimo: '}{tier}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+            {sugerenciasMaterialAbiertas &&
+              busquedaMaterial.trim() &&
+              sugerenciasMaterial.length === 0 && (
+                <p
+                  role="status"
+                  className="absolute left-0 right-0 top-full z-40 mt-1 rounded-xl border border-borde bg-white px-3.5 py-3 text-sm text-texto-suave shadow-xl dark:bg-superficie"
+                >
+                  No se encontraron materiales con ese nombre o código.
+                </p>
+              )}
             {errores.materialId && (
               <p className="mt-1 text-xs font-medium text-error">{errores.materialId}</p>
             )}
           </div>
 
           {materialSeleccionado && (
-            <div className="rounded-xl border border-borde bg-superficie-alta/40 p-4 space-y-3">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <span className="text-xs font-semibold uppercase tracking-wide text-acento-700 dark:text-acento-300">
-                    {ETIQUETAS_TIPO[materialSeleccionado.tipo] || materialSeleccionado.tipo} · Código:{' '}
-                    {materialSeleccionado.codigo_material}
-                  </span>
-                  <h3 className="text-base font-bold text-texto">{materialSeleccionado.nombre}</h3>
+            <div className="overflow-hidden rounded-2xl border border-borde bg-gradient-to-br from-superficie-alta/70 via-superficie to-superficie-alta/30 shadow-xs">
+              <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-start sm:p-5">
+                <div className="flex size-24 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-borde bg-superficie-alta sm:size-28">
+                  {materialSeleccionado.foto ? (
+                    <img
+                      src={materialSeleccionado.foto}
+                      alt={`Foto del material ${materialSeleccionado.nombre}`}
+                      loading="lazy"
+                      className="size-full object-cover"
+                    />
+                  ) : (
+                    <Package aria-hidden="true" className="size-10 text-texto-suave" />
+                  )}
                 </div>
-                <span
-                  className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                    unidadesDisponibles > 0
-                      ? 'bg-marca-100 text-marca-800 dark:bg-marca-950/60 dark:text-marca-300'
-                      : 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200'
-                  }`}
-                >
-                  {unidadesDisponibles} de {materialSeleccionado.stock}{' '}
-                  {materialSeleccionado.stock === 1 ? 'ejemplar disponible' : 'ejemplares disponibles'}
-                </span>
-              </div>
 
-              {materialSeleccionado.foto && (
-                <img
-                  src={materialSeleccionado.foto}
-                  alt={`Foto del material ${materialSeleccionado.nombre}`}
-                  className="mt-3 h-24 w-24 rounded-lg border border-borde object-cover"
-                />
-              )}
-
-              <div className="grid gap-2 sm:grid-cols-2 text-xs text-texto-suave">
-                <p>
-                  <span className="font-semibold text-texto">Tier mínimo requerido:</span>{' '}
-                  {ETIQUETAS_TIER[tierMaterial] || tierMaterial}
-                </p>
-                <p>
-                  <span className="font-semibold text-texto">Modalidad estimada:</span>{' '}
-                  {aplicaExcepcion
-                    ? 'Excepción pendiente de revisión (72 h, sujeta a aprobación del gestor)'
-                    : unidadesDisponibles > 0
-                      ? 'Reserva confirmada inmediata (recojo dentro de 30 min)'
-                      : 'No disponible para las fechas seleccionadas'}
-                </p>
-              </div>
-
-              {yaTieneActivaEnMaterial && (
-                <ErrorAlerta mensaje="Ya tienes una reserva confirmada o una excepción pendiente de revisión para este material." />
-              )}
-
-              {bloqueadoPorTier && (
-                <ErrorAlerta
-                  mensaje={`Este material requiere Tier ${ETIQUETAS_TIER[tierMaterial] || tierMaterial} y tu cuenta tiene Tier ${ETIQUETAS_TIER[tierUsuario] || tierUsuario}.`}
-                />
-              )}
-
-              {aplicaExcepcion && (
-                <div className="rounded-lg border border-amber-300 bg-amber-50/80 p-3.5 text-xs text-amber-950 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-100 space-y-1.5">
-                  <p className="flex items-center gap-1.5 font-bold text-sm">
-                    <ShieldAlert aria-hidden="true" className="size-4 shrink-0" />
-                    Solicitud de Excepción por Necesidad Académica (HU13)
-                  </p>
-                  <p>
-                    Tu cuenta se encuentra en Tier{' '}
-                    <strong>{ETIQUETAS_TIER[tierUsuario] || tierUsuario}</strong> y este material exige Tier{' '}
-                    <strong>{ETIQUETAS_TIER[tierMaterial] || tierMaterial}</strong>. Puedes registrar una solicitud excepcional adjuntando obligatoriamente tu documento de identidad y el compromiso de responsabilidad firmado en PDF (máximo 4 MB en total).
-                  </p>
-                  <p>
-                    <a
-                      href={URL_FORMATO_COMPROMISO_RESPONSABILIDAD}
-                      download={NOMBRE_FORMATO_COMPROMISO_RESPONSABILIDAD}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 font-bold text-amber-900 underline hover:text-amber-950 dark:text-amber-200"
+                <div className="min-w-0 flex-1 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-full bg-acento-100 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-acento-800 dark:bg-acento-500/15 dark:text-acento-200">
+                          {ETIQUETAS_TIPO[materialSeleccionado.tipo] || materialSeleccionado.tipo}
+                        </span>
+                        <span className="font-mono text-xs font-semibold text-texto-suave">
+                          {materialSeleccionado.codigo_material}
+                        </span>
+                      </div>
+                      <h3 className="mt-1 text-lg font-bold text-texto">
+                        {materialSeleccionado.nombre}
+                      </h3>
+                    </div>
+                    <span
+                      className={`rounded-full px-3 py-1.5 text-xs font-bold ${
+                        unidadesDisponibles > 0
+                          ? 'bg-marca-100 text-marca-800 dark:bg-marca-950/60 dark:text-marca-300'
+                          : 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200'
+                      }`}
                     >
-                      <Download aria-hidden="true" className="size-4" />
-                      Descargar formato oficial de compromiso de responsabilidad (.pdf)
-                    </a>
-                  </p>
-                  <p>
-                    La solicitud quedará <strong>pendiente de revisión</strong> hasta que el Gestor de Almacén verifique la garantía y la apruebe manualmente.
-                  </p>
+                      {unidadesDisponibles} de {materialSeleccionado.stock}{' '}
+                      {materialSeleccionado.stock === 1 ? 'unidad disponible' : 'unidades disponibles'}
+                    </span>
+                  </div>
+
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    <div className="rounded-xl border border-borde/70 bg-superficie/80 px-3 py-2.5">
+                      <span className="block text-[11px] font-semibold uppercase tracking-wide text-texto-suave">
+                        Tiempo máximo de reserva
+                      </span>
+                      <span className="mt-1 block text-sm font-bold text-texto">
+                        {formatearDuracionMinutos(obtenerMaximoMinutosReserva(materialSeleccionado))}
+                      </span>
+                    </div>
+                    <div className="rounded-xl border border-borde/70 bg-superficie/80 px-3 py-2.5">
+                      <span className="block text-[11px] font-semibold uppercase tracking-wide text-texto-suave">
+                        Tier mínimo requerido
+                      </span>
+                      <span className="mt-1 block text-sm font-bold text-texto">
+                        {ETIQUETAS_TIER[tierMaterial] || tierMaterial}
+                      </span>
+                    </div>
+                    <div className="rounded-xl border border-borde/70 bg-superficie/80 px-3 py-2.5 sm:col-span-1">
+                      <span className="block text-[11px] font-semibold uppercase tracking-wide text-texto-suave">
+                        Modalidad
+                      </span>
+                      <span className="mt-1 block text-sm font-semibold text-texto">
+                        {aplicaExcepcion
+                          ? 'Pendiente de revisión'
+                          : unidadesDisponibles > 0
+                            ? 'Confirmación inmediata'
+                            : 'Según disponibilidad'}
+                      </span>
+                    </div>
+                  </div>
                 </div>
-              )}
+              </div>
+
+              <div className="space-y-3 px-4 pb-4 sm:px-5">
+                {yaTieneActivaEnMaterial && (
+                  <ErrorAlerta mensaje="Ya tienes una reserva confirmada o una excepción pendiente de revisión para este material." />
+                )}
+
+                {bloqueadoPorTier && (
+                  <ErrorAlerta
+                    mensaje={`Este material requiere Tier ${ETIQUETAS_TIER[tierMaterial] || tierMaterial} y tu cuenta tiene Tier ${ETIQUETAS_TIER[tierUsuario] || tierUsuario}.`}
+                  />
+                )}
+
+                {aplicaExcepcion && (
+                  <div className="rounded-lg border border-amber-300 bg-amber-50/80 p-3.5 text-xs text-amber-950 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-100 space-y-1.5">
+                    <p className="flex items-center gap-1.5 font-bold text-sm">
+                      <ShieldAlert aria-hidden="true" className="size-4 shrink-0" />
+                      Solicitud de Excepción por Necesidad Académica (HU13)
+                    </p>
+                    <p>
+                      Tu cuenta se encuentra en Tier{' '}
+                      <strong>{ETIQUETAS_TIER[tierUsuario] || tierUsuario}</strong> y este material exige Tier{' '}
+                      <strong>{ETIQUETAS_TIER[tierMaterial] || tierMaterial}</strong>. Puedes registrar una solicitud excepcional adjuntando obligatoriamente tu documento de identidad y el compromiso de responsabilidad firmado en PDF (máximo 4 MB en total).
+                    </p>
+                    <p>
+                      <a
+                        href={URL_FORMATO_COMPROMISO_RESPONSABILIDAD}
+                        download={NOMBRE_FORMATO_COMPROMISO_RESPONSABILIDAD}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 font-bold text-amber-900 underline hover:text-amber-950 dark:text-amber-200"
+                      >
+                        <Download aria-hidden="true" className="size-4" />
+                        Descargar formato oficial de compromiso de responsabilidad (.pdf)
+                      </a>
+                    </p>
+                    <p>
+                      La solicitud quedará <strong>pendiente de revisión</strong> hasta que el Gestor de Almacén verifique la garantía y la apruebe manualmente.
+                    </p>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -797,13 +943,19 @@ export default function ReservarMaterial() {
                 }}
                 className="mt-1.5 w-full rounded-lg border border-borde bg-white px-3 py-2 text-sm text-texto dark:bg-superficie"
               >
-                <option value="">Selecciona un ejemplar disponible…</option>
+                <option value="">Selecciona un ejemplar operativo…</option>
                 {instancias.map((inst) => (
                   <option key={inst.id} value={inst.id}>
                     {inst.codigo_ejemplar}{inst.ubicacion ? ` (${inst.ubicacion})` : ''}
+                    {inst.estado !== 'disponible'
+                      ? ` — ${inst.estado === 'reservado' ? 'Reservado' : 'Prestado'}`
+                      : ''}
                   </option>
                 ))}
               </select>
+              <p className="mt-1 text-xs text-texto-suave">
+                La disponibilidad se confirma según las fechas y horas elegidas; una unidad reservada o prestada ahora podría estar libre en ese horario.
+              </p>
               {errores.instanciaId && (
                 <p className="mt-1 text-xs font-medium text-error">{errores.instanciaId}</p>
               )}
@@ -818,6 +970,13 @@ export default function ReservarMaterial() {
               <CalendarioDisponibilidad
                 materialId={materialSeleccionado.id}
                 fechaSeleccionada={esAvanzado ? fechaSeleccionada : fechaInicio ? fechaInicio.slice(0, 10) : ''}
+                fechaFinSeleccionada={
+                  esAvanzado
+                    ? fechaFinAvanzada
+                    : fechaFin
+                      ? fechaFin.slice(0, 10)
+                      : ''
+                }
                 onSeleccionarFecha={(fechaIso) => {
                   if (esAvanzado) {
                     actualizarFechaAvanzada(fechaIso)

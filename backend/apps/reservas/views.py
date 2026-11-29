@@ -1,9 +1,12 @@
+from django.core.paginator import Paginator
+from django.db.models import Q
 from django.http import FileResponse, HttpResponseRedirect
 from rest_framework import status
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.compartido.pagination import PaginacionEstandar
 from apps.reservas.permissions import (
     EsAdministradorReservas,
     EsGestorDeAlmacen,
@@ -11,6 +14,7 @@ from apps.reservas.permissions import (
     EsGestorOPrestatarioTitularReserva,
     EsPrestatarioAutenticado,
 )
+from apps.reservas.constants import ESTADOS_ACTIVOS
 from apps.reservas.serializers import (
     ColaMaterialSerializer,
     CrearDiaNoLaborableSerializer,
@@ -161,7 +165,33 @@ class MisReservasView(APIView):
 
     def get(self, request):
         reservas = consultar_mis_reservas(request.usuario_autenticado.id)
-        return Response(ReservaDetalleSerializer(reservas, many=True).data)
+        reservas_activas = reservas.filter(estado__in=ESTADOS_ACTIVOS).count()
+        nombre = request.query_params.get("nombre", "").strip()
+        filtro = request.query_params.get("filtro", "").strip()
+        if nombre:
+            reservas = reservas.filter(material__nombre__icontains=nombre)
+        if filtro == "activas":
+            reservas = reservas.filter(estado__in=ESTADOS_ACTIVOS)
+        elif filtro == "en_espera":
+            reservas = reservas.filter(estado="en_espera")
+        elif filtro == "reservada":
+            reservas = reservas.filter(estado="reservada")
+        elif filtro == "cerradas":
+            reservas = reservas.exclude(estado__in=ESTADOS_ACTIVOS)
+
+        usa_paginacion = any(
+            parametro in request.query_params
+            for parametro in ("page", "page_size", "nombre", "filtro")
+        )
+        if not usa_paginacion:
+            return Response(ReservaDetalleSerializer(reservas, many=True).data)
+
+        paginador = PaginacionEstandar()
+        pagina = paginador.paginate_queryset(reservas, request, view=self)
+        datos = ReservaDetalleSerializer(pagina, many=True).data
+        respuesta = paginador.get_paginated_response(datos)
+        respuesta.data["reservas_activas"] = reservas_activas
+        return respuesta
 
 
 class ColaMaterialView(APIView):
@@ -169,19 +199,81 @@ class ColaMaterialView(APIView):
 
     permission_classes = [EsGestorOAdministrador]
 
+    @staticmethod
+    def _filtrar_por_prestatario(queryset, request):
+        dni = request.query_params.get("dni", "").strip()
+        nombre = request.query_params.get("nombre", "").strip()
+        if dni:
+            queryset = queryset.filter(usuario__dni__icontains=dni)
+        for termino in nombre.split():
+            queryset = queryset.filter(
+                Q(usuario__nombre__icontains=termino)
+                | Q(usuario__apellido__icontains=termino)
+            )
+        return queryset
+
+    @staticmethod
+    def _paginar(queryset, request, parametro_pagina):
+        try:
+            tamano = int(request.query_params.get("page_size", 12))
+        except (TypeError, ValueError):
+            tamano = 12
+        tamano = min(max(tamano, 1), 100)
+        paginador = Paginator(queryset, tamano)
+        pagina = paginador.get_page(request.query_params.get(parametro_pagina, 1))
+        return list(pagina.object_list), {
+            "count": paginador.count,
+            "page": pagina.number,
+            "pages": paginador.num_pages,
+            "page_size": tamano,
+        }
+
     def get(self, request, material_id=None):
+        paginada = any(
+            parametro in request.query_params
+            for parametro in ("page_excepciones", "page_confirmadas")
+        )
         try:
             if material_id:
-                cola = consultar_cola_material(material_id)
+                cola = consultar_cola_material(
+                    material_id,
+                    paginar=paginada,
+                    incluir_cola_normal=not paginada,
+                )
             else:
-                cola = consultar_cola_general()
+                cola = consultar_cola_general(
+                    paginar=paginada,
+                    incluir_cola_normal=not paginada,
+                )
         except ReservaError as error:
             return Response(
                 {error.campo: [error.mensaje]},
                 status=error.status_code,
             )
 
-        return Response(ColaMaterialSerializer(cola).data)
+        metadatos = {}
+        if paginada:
+            cola["en_espera_excepciones"] = self._filtrar_por_prestatario(
+                cola["en_espera_excepciones"], request
+            )
+            cola["reservas_confirmadas"] = self._filtrar_por_prestatario(
+                cola["reservas_confirmadas"], request
+            )
+            cola["en_espera_excepciones"], metadatos["excepciones"] = self._paginar(
+                cola["en_espera_excepciones"], request, "page_excepciones"
+            )
+            cola["reservas_confirmadas"], metadatos["confirmadas"] = self._paginar(
+                cola["reservas_confirmadas"], request, "page_confirmadas"
+            )
+            for reserva in cola["en_espera_excepciones"]:
+                reserva.posicion_cola = None
+            cola["en_espera"] = []
+            cola["en_espera_normales"] = []
+
+        respuesta = ColaMaterialSerializer(cola).data
+        if paginada:
+            respuesta["paginacion"] = metadatos
+        return Response(respuesta)
 
 
 class ReservasConfirmadasView(APIView):

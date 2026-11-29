@@ -154,6 +154,22 @@ class UsuarioListCreateView(ListCreateAPIView):
         if q:
             queryset = queryset.annotate(nombre_completo_normalizado=expresion_nombre_completo())
             queryset = queryset.filter(nombre_completo_normalizado__contains=normalizar_termino(q))
+
+        rol = self.request.query_params.get("rol", "").strip()
+        if rol:
+            queryset = queryset.filter(rol__nombre=rol)
+
+        reputacion_tier = self.request.query_params.get("reputacion_tier", "").strip()
+        if reputacion_tier:
+            queryset = queryset.filter(
+                rol__nombre="prestatario",
+                reputacion_tier=reputacion_tier,
+            )
+
+        tipo = self.request.query_params.get("tipo", "").strip()
+        if tipo:
+            queryset = queryset.filter(tipo=tipo)
+
         return queryset
 
     def get_serializer_class(self):

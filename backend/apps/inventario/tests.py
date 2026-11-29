@@ -41,6 +41,7 @@ from apps.inventario.services import (
     obtener_rango_precio_reputacion,
     parametros_reputacion_por_defecto,
     registrar_material,
+    tier_minimo_sugerido_por_precio,
 )
 
 # Formatos que acepta la foto, con su `content_type` y su extensión.
@@ -114,8 +115,22 @@ class RegistrarMaterialServiceTestCase(TestCase):
         datos.update(extra)
         return datos
 
+    def test_registrar_material_rechaza_precio_ausente_o_vacio(self):
+        for precio in (None, ""):
+            with self.subTest(precio=precio):
+                with self.assertRaises(InventarioError) as contexto:
+                    registrar_material(
+                        nombre="Proyector Epson",
+                        codigo_material=f"INV-PRECIO-{precio!s}",
+                        tipo="equipo",
+                        precio=precio,
+                    )
+
+                self.assertEqual(contexto.exception.campo, "precio")
+                self.assertEqual(contexto.exception.mensaje, "El precio es obligatorio.")
+
     def test_registra_material_con_valores_minimos(self):
-        material = registrar_material(**self._datos_validos())
+        material = registrar_material(precio=Decimal("50.01"), **self._datos_validos())
 
         self.assertIsNotNone(material.pk)
         self.assertEqual(material.nombre, "Proyector Epson")
@@ -125,33 +140,33 @@ class RegistrarMaterialServiceTestCase(TestCase):
 
     def test_estado_inicial_es_disponible(self):
         """HU04 criterio 1: el estado inicial del material es Disponible por defecto."""
-        material = registrar_material(**self._datos_validos())
+        material = registrar_material(precio=Decimal("50.01"), **self._datos_validos())
 
         self.assertEqual(material.estado, "disponible")
         self.assertTrue(material.esta_disponible())
 
     def test_stock_por_defecto_es_una_unidad(self):
-        material = registrar_material(**self._datos_validos())
+        material = registrar_material(precio=Decimal("50.01"), **self._datos_validos())
 
         self.assertEqual(material.stock, 1)
 
     def test_registra_multiples_unidades_del_mismo_material(self):
         """HU04 criterio 5: se pueden registrar varias unidades."""
-        material = registrar_material(**self._datos_validos(stock=12))
+        material = registrar_material(precio=Decimal("50.01"), **self._datos_validos(stock=12))
 
         self.assertEqual(material.stock, 12)
 
     def test_normaliza_el_codigo_a_mayusculas_sin_espacios(self):
-        material = registrar_material(**self._datos_validos(codigo_material="  inv-001 "))
+        material = registrar_material(precio=Decimal("50.01"), **self._datos_validos(codigo_material="  inv-001 "))
 
         self.assertEqual(material.codigo_material, "INV-001")
 
     def test_codigo_duplicado_devuelve_error_de_negocio(self):
         """HU04 criterio 4: el código de inventario es único."""
-        registrar_material(**self._datos_validos())
+        registrar_material(precio=Decimal("50.01"), **self._datos_validos())
 
         with self.assertRaises(InventarioError) as contexto:
-            registrar_material(**self._datos_validos(nombre="Otro proyector"))
+            registrar_material(precio=Decimal("50.01"), **self._datos_validos(nombre="Otro proyector"))
 
         self.assertEqual(contexto.exception.campo, "codigo_material")
         self.assertEqual(
@@ -161,15 +176,16 @@ class RegistrarMaterialServiceTestCase(TestCase):
         self.assertEqual(Material.objects.count(), 1)
 
     def test_codigo_duplicado_ignora_diferencias_de_mayusculas(self):
-        registrar_material(**self._datos_validos())
+        registrar_material(precio=Decimal("50.01"), **self._datos_validos())
 
         with self.assertRaises(InventarioError):
-            registrar_material(**self._datos_validos(nombre="Otro", codigo_material="inv-001"))
+            registrar_material(precio=Decimal("50.01"), **self._datos_validos(nombre="Otro", codigo_material="inv-001"))
 
         self.assertEqual(Material.objects.count(), 1)
 
     def test_recorta_espacios_del_nombre_y_descripcion(self):
         material = registrar_material(
+            precio=Decimal("50.01"),
             **self._datos_validos(nombre="  Proyector Epson  ", descripcion="  HD  ")
         )
 
@@ -178,19 +194,20 @@ class RegistrarMaterialServiceTestCase(TestCase):
 
     def test_nombre_vacio_devuelve_error_de_negocio(self):
         with self.assertRaises(InventarioError) as contexto:
-            registrar_material(**self._datos_validos(nombre="   "))
+            registrar_material(precio=Decimal("50.01"), **self._datos_validos(nombre="   "))
 
         self.assertEqual(contexto.exception.campo, "nombre")
 
     def test_stock_inferior_a_uno_devuelve_error_de_negocio(self):
         with self.assertRaises(InventarioError) as contexto:
-            registrar_material(**self._datos_validos(stock=0))
+            registrar_material(precio=Decimal("50.01"), **self._datos_validos(stock=0))
 
         self.assertEqual(contexto.exception.campo, "stock")
 
     def test_guarda_los_parametros_de_reputacion_informados(self):
         """HU04 criterio 2: los parámetros de reputación se parametrizan por objeto."""
         material = registrar_material(
+            precio=Decimal("50.01"),
             **self._datos_validos(
                 tier_minimo_requerido="avanzado",
                 bonificacion_tiempo=20,
@@ -209,18 +226,21 @@ class RegistrarMaterialServiceTestCase(TestCase):
 
     def test_tiempo_maximo_prestamo_por_defecto_segun_tier_y_validador_de_limites(self):
         material_restringido = registrar_material(
+            precio=Decimal("50.01"),
             **self._datos_validos(
                 codigo_material="INV-TIER-R",
                 tier_minimo_requerido="restringido",
             )
         )
         material_estandar = registrar_material(
+            precio=Decimal("50.01"),
             **self._datos_validos(
                 codigo_material="INV-TIER-E",
                 tier_minimo_requerido="estandar",
             )
         )
         material_avanzado = registrar_material(
+            precio=Decimal("50.01"),
             **self._datos_validos(
                 codigo_material="INV-TIER-A",
                 tier_minimo_requerido="avanzado",
@@ -231,6 +251,7 @@ class RegistrarMaterialServiceTestCase(TestCase):
         self.assertEqual(material_avanzado.tiempo_maximo_prestamo, 4320)
 
         material_avanzado_quince_dias = registrar_material(
+            precio=Decimal("50.01"),
             **self._datos_validos(
                 codigo_material="INV-TIER-A-15D",
                 tier_minimo_requerido="avanzado",
@@ -240,6 +261,7 @@ class RegistrarMaterialServiceTestCase(TestCase):
         self.assertEqual(material_avanzado_quince_dias.tiempo_maximo_prestamo, 21600)
 
         material_personalizado = registrar_material(
+            precio=Decimal("50.01"),
             **self._datos_validos(
                 codigo_material="INV-VR-3H",
                 tier_minimo_requerido="avanzado",
@@ -250,6 +272,7 @@ class RegistrarMaterialServiceTestCase(TestCase):
 
         with self.assertRaises(InventarioError) as error_minimo:
             registrar_material(
+                precio=Decimal("50.01"),
                 **self._datos_validos(
                     codigo_material="INV-MIN-ERR",
                     tiempo_maximo_prestamo=59,
@@ -259,6 +282,7 @@ class RegistrarMaterialServiceTestCase(TestCase):
 
         with self.assertRaises(InventarioError) as error_maximo:
             registrar_material(
+                precio=Decimal("50.01"),
                 **self._datos_validos(
                     codigo_material="INV-MAX-ERR",
                     tiempo_maximo_prestamo=21601,
@@ -268,6 +292,7 @@ class RegistrarMaterialServiceTestCase(TestCase):
 
     def test_guarda_la_ficha_tecnica(self):
         material = registrar_material(
+            precio=Decimal("450.00"),
             **self._datos_validos(
                 marca="Epson", modelo="EB-X05", numero_serie="XPS123", es_alto_valor=True
             )
@@ -284,6 +309,7 @@ class ActualizarMaterialServiceTestCase(TestCase):
 
     def setUp(self):
         self.material = registrar_material(
+            precio=Decimal("50.01"),
             nombre="Proyector Epson",
             codigo_material="INV-001",
             tipo="equipo",
@@ -307,6 +333,7 @@ class ActualizarMaterialServiceTestCase(TestCase):
 
     def test_rechaza_ceder_codigo_de_otro_material(self):
         otro = registrar_material(
+            precio=Decimal("50.01"),
             nombre="Libro de álgebra",
             codigo_material="LIB-001",
             tipo="libro",
@@ -392,8 +419,8 @@ class ActualizarMaterialServiceTestCase(TestCase):
         self.assertEqual(material, self.material)
 
     def test_listar_materiales_devuelve_todos_ordenados_por_nombre(self):
-        registrar_material(nombre="Cable HDMI", codigo_material="OBJ-001", tipo="objeto")
-        registrar_material(nombre="Libro de álgebra", codigo_material="LIB-001", tipo="libro")
+        registrar_material(precio=Decimal("50.01"), nombre="Cable HDMI", codigo_material="OBJ-001", tipo="objeto")
+        registrar_material(precio=Decimal("50.01"), nombre="Libro de álgebra", codigo_material="LIB-001", tipo="libro")
 
         nombres = [material.nombre for material in listar_materiales()]
 
@@ -409,6 +436,7 @@ class ParametrosReputacionPorDefectoTestCase(TestCase):
 
     def test_aplica_los_defaults_configurados(self):
         material = registrar_material(
+            precio=Decimal("150.00"),
             nombre="Cable HDMI", codigo_material="OBJ-001", tipo="objeto"
         )
 
@@ -428,19 +456,21 @@ class ParametrosReputacionPorDefectoTestCase(TestCase):
             "deduccion_dano_total": 4,
         }
     )
-    def test_los_defaults_son_configurables(self):
+    def test_la_sugerencia_de_puntos_por_precio_prevalece_sobre_defaults(self):
         material = registrar_material(
+            precio=Decimal("150.00"),
             nombre="Cable HDMI", codigo_material="OBJ-001", tipo="objeto"
         )
 
-        self.assertEqual(material.tier_minimo_requerido, "restringido")
-        self.assertEqual(material.bonificacion_tiempo, 1)
-        self.assertEqual(material.deduccion_tardanza, 2)
-        self.assertEqual(material.deduccion_dano_parcial, 3)
-        self.assertEqual(material.deduccion_dano_total, 4)
+        self.assertEqual(material.tier_minimo_requerido, "estandar")
+        self.assertEqual(material.bonificacion_tiempo, 15)
+        self.assertEqual(material.deduccion_tardanza, 10)
+        self.assertEqual(material.deduccion_dano_parcial, 30)
+        self.assertEqual(material.deduccion_dano_total, 60)
 
     def test_lo_parametrizado_gana_sobre_el_default(self):
         material = registrar_material(
+            precio=Decimal("150.00"),
             nombre="Microscopio",
             codigo_material="EQ-002",
             tipo="equipo",
@@ -456,13 +486,14 @@ class ParametrosReputacionPorDefectoTestCase(TestCase):
             settings.MATERIALES_REPUTACION_DEFAULTS["estandar"]["deduccion_tardanza"],
         )
 
-    def test_los_costos_no_tienen_default(self):
+    def test_costo_reparacion_no_tiene_default_y_reposicion_usa_precio(self):
         material = registrar_material(
+            precio=Decimal("50.01"),
             nombre="Cable HDMI", codigo_material="OBJ-001", tipo="objeto"
         )
 
         self.assertIsNone(material.costo_reparacion)
-        self.assertIsNone(material.costo_reposicion)
+        self.assertEqual(material.costo_reposicion, Decimal("50.01"))
 
     def test_parametros_por_defecto_devuelve_una_copia(self):
         defaults = parametros_reputacion_por_defecto()
@@ -617,7 +648,7 @@ class MaterialSerializerContratoTestCase(SimpleTestCase):
         )
 
     def test_alta_exige_nombre_codigo_y_tipo(self):
-        serializer = MaterialRegistroSerializer(data={})
+        serializer = MaterialRegistroSerializer(data={"precio": "0.00"})
 
         self.assertFalse(serializer.is_valid())
         self.assertEqual(
@@ -672,6 +703,7 @@ class MaterialSerializerContratoTestCase(SimpleTestCase):
                 "nombre": "Cable",
                 "codigo_material": "OBJ-1",
                 "tipo": "objeto",
+                "precio": "0.00",
                 "tier_minimo_requerido": "avanzado",
                 "tiempo_maximo_prestamo": 21600,
             }
@@ -684,6 +716,7 @@ class MaterialSerializerContratoTestCase(SimpleTestCase):
                 "nombre": "Cable",
                 "codigo_material": "OBJ-2",
                 "tipo": "objeto",
+                "precio": "0.00",
                 "tier_minimo_requerido": "avanzado",
                 "tiempo_maximo_prestamo": 21601,
             }
@@ -716,7 +749,13 @@ class MaterialSerializerContratoTestCase(SimpleTestCase):
 
     def test_alta_rechaza_campos_no_permitidos(self):
         serializer = MaterialRegistroSerializer(
-            data={"nombre": "Cable", "codigo_material": "OBJ-1", "tipo": "objeto", "id": "1"}
+            data={
+                "nombre": "Cable",
+                "codigo_material": "OBJ-1",
+                "tipo": "objeto",
+                "precio": "0.00",
+                "id": "1",
+            }
         )
 
         self.assertFalse(serializer.is_valid())
@@ -728,6 +767,7 @@ class MaterialSerializerContratoTestCase(SimpleTestCase):
                 "nombre": "Cable",
                 "codigo_material": "OBJ-1",
                 "tipo": "objeto",
+                "precio": "0.00",
                 "stock": 3,
                 "bonificacion_tiempo": 20,
                 "costo_reparacion": None,
@@ -760,6 +800,7 @@ class MaterialSerializerContratoTestCase(SimpleTestCase):
                 "nombre": "Cable",
                 "codigo_material": "OBJ-1",
                 "tipo": "objeto",
+                "precio": "0.00",
                 "costo_reparacion": "0.00",
                 "costo_reposicion": "99999999.99",
             }
@@ -772,6 +813,7 @@ class MaterialSerializerContratoTestCase(SimpleTestCase):
                 "nombre": "Cable",
                 "codigo_material": "OBJ-1",
                 "tipo": "objeto",
+                "precio": "0.00",
                 "costo_reparacion": "100000000.00",
             }
         )
@@ -785,6 +827,7 @@ class MaterialSerializerContratoTestCase(SimpleTestCase):
                 "nombre": "Cable",
                 "codigo_material": "OBJ-1",
                 "tipo": "objeto",
+                "precio": "0.00",
                 "observaciones": "Bueno",
             }
         )
@@ -798,6 +841,7 @@ class MaterialSerializerContratoTestCase(SimpleTestCase):
                 "nombre": "Cable",
                 "codigo_material": "OBJ-1",
                 "tipo": "objeto",
+                "precio": "0.00",
                 "estado_fisico": "Operativo",
             }
         )
@@ -884,6 +928,7 @@ class EscenariosDeMaterialApi(ConMediaTemporal, APITestCase):
             apellido="Torres",
             email=email,
             dni=email.split("@")[0][-8:],
+            telefono="987654321",
             tipo="docente",
             facultad="Ingeniería de Producción y Servicios",
             password="ClaveSegura123",
@@ -905,7 +950,12 @@ class EscenariosDeMaterialApi(ConMediaTemporal, APITestCase):
         return f"{self.LIST_URL}{material.id}/"
 
     def _payload_valido(self, **extra):
-        datos = {"nombre": "Cable HDMI", "codigo_material": "OBJ-001", "tipo": "objeto"}
+        datos = {
+            "nombre": "Cable HDMI",
+            "codigo_material": "OBJ-001",
+            "tipo": "objeto",
+            "precio": "0.00",
+        }
         datos.update(extra)
         return datos
 
@@ -916,7 +966,7 @@ class MaterialesAPITestCase(EscenariosDeMaterialApi):
     # --- Listado y consulta: públicos ---
 
     def test_listar_materiales_es_publico(self):
-        registrar_material(nombre="Cable HDMI", codigo_material="OBJ-001", tipo="objeto")
+        registrar_material(precio=Decimal("50.01"), nombre="Cable HDMI", codigo_material="OBJ-001", tipo="objeto")
 
         respuesta = self.client.get(self.LIST_URL)
 
@@ -926,6 +976,7 @@ class MaterialesAPITestCase(EscenariosDeMaterialApi):
 
     def test_consultar_material_es_publico(self):
         material = registrar_material(
+            precio=Decimal("50.01"),
             nombre="Cable HDMI", codigo_material="OBJ-001", tipo="objeto", stock=3
         )
 
@@ -967,7 +1018,7 @@ class MaterialesAPITestCase(EscenariosDeMaterialApi):
         cuerpo = respuesta.json()
         self.assertEqual(cuerpo["estado"], "disponible")
         self.assertEqual(cuerpo["unidades_disponibles"], 1)
-        self.assertEqual(cuerpo["bonificacion_tiempo"], 15)
+        self.assertEqual(cuerpo["bonificacion_tiempo"], 10)
         self.assertEqual(Material.objects.count(), 1)
 
     def test_registrar_como_administrador_responde_201(self):
@@ -979,7 +1030,7 @@ class MaterialesAPITestCase(EscenariosDeMaterialApi):
 
     def test_registrar_con_codigo_duplicado_responde_409(self):
         self._autenticar("gestor@unsa.edu.pe", "gestor")
-        registrar_material(nombre="Otro", codigo_material="OBJ-001", tipo="objeto")
+        registrar_material(precio=Decimal("50.01"), nombre="Otro", codigo_material="OBJ-001", tipo="objeto")
 
         respuesta = self.client.post(self.LIST_URL, self._payload_valido(), format="json")
 
@@ -1012,6 +1063,7 @@ class MaterialesAPITestCase(EscenariosDeMaterialApi):
 
     def test_editar_sin_sesion_responde_403(self):
         material = registrar_material(
+            precio=Decimal("50.01"),
             nombre="Cable HDMI", codigo_material="OBJ-001", tipo="objeto"
         )
 
@@ -1025,6 +1077,7 @@ class MaterialesAPITestCase(EscenariosDeMaterialApi):
 
     def test_patch_cambia_estado_a_en_mantenimiento(self):
         material = registrar_material(
+            precio=Decimal("50.01"),
             nombre="Cable HDMI", codigo_material="OBJ-001", tipo="objeto"
         )
         self._autenticar("gestor@unsa.edu.pe", "gestor")
@@ -1039,6 +1092,7 @@ class MaterialesAPITestCase(EscenariosDeMaterialApi):
 
     def test_put_actualiza_los_campos_enviados(self):
         material = registrar_material(
+            precio=Decimal("50.01"),
             nombre="Cable HDMI", codigo_material="OBJ-001", tipo="objeto", stock=1
         )
         self._autenticar("gestor@unsa.edu.pe", "gestor")
@@ -1063,6 +1117,7 @@ class MaterialesAPITestCase(EscenariosDeMaterialApi):
 
     def test_put_rechaza_cambio_de_codigo_material(self):
         material = registrar_material(
+            precio=Decimal("50.01"),
             nombre="Cable HDMI", codigo_material="OBJ-001", tipo="objeto", stock=1
         )
         self._autenticar("gestor@unsa.edu.pe", "gestor")
@@ -1081,8 +1136,9 @@ class MaterialesAPITestCase(EscenariosDeMaterialApi):
         self.assertIn("codigo_material", respuesta.json())
 
     def test_editar_con_codigo_duplicado_responde_409(self):
-        registrar_material(nombre="Libro", codigo_material="LIB-001", tipo="libro")
+        registrar_material(precio=Decimal("50.01"), nombre="Libro", codigo_material="LIB-001", tipo="libro")
         material = registrar_material(
+            precio=Decimal("50.01"),
             nombre="Cable", codigo_material="OBJ-001", tipo="objeto"
         )
         self._autenticar("gestor@unsa.edu.pe", "gestor")
@@ -1097,6 +1153,7 @@ class MaterialesAPITestCase(EscenariosDeMaterialApi):
 
     def test_editar_con_stock_cero_responde_400(self):
         material = registrar_material(
+            precio=Decimal("50.01"),
             nombre="Cable", codigo_material="OBJ-001", tipo="objeto"
         )
         self._autenticar("gestor@unsa.edu.pe", "gestor")
@@ -1207,6 +1264,41 @@ class MaterialBuscarAPITestCase(EscenariosDeMaterialApi):
         estados = [item["estado"] for item in datos]
         self.assertTrue(all(e == "disponible" for e in estados))
 
+    def test_buscar_filtro_tier_minimo(self):
+        respuesta = self.client.get(self.BUSCAR_URL, {"tier_minimo": "avanzado"})
+        self.assertEqual(respuesta.status_code, 200)
+        nombres = [item["nombre"] for item in respuesta.json()["results"]]
+        self.assertEqual(nombres, ["Laptop Dell XPS"])
+
+        respuesta_combinada = self.client.get(
+            self.BUSCAR_URL,
+            {"categoria": "equipo", "tier_minimo": "estandar"},
+        )
+        self.assertEqual(respuesta_combinada.status_code, 200)
+        self.assertEqual(
+            [item["nombre"] for item in respuesta_combinada.json()["results"]],
+            ["Osciloscopio Digital"],
+        )
+
+    def test_gestion_paginada_filtra_por_tipo_y_tier_minimo(self):
+        self._autenticar("gestor.filtros@unsa.edu.pe", "gestor")
+        resp_tipo = self.client.get("/api/materiales/gestion/", {"tipo": "libro"})
+        self.assertEqual(resp_tipo.status_code, 200)
+        self.assertEqual(
+            [item["nombre"] for item in resp_tipo.json()["results"]],
+            ["Libro Redes de Computadoras Tanenbaum"],
+        )
+
+        resp_tier = self.client.get(
+            "/api/materiales/gestion/",
+            {"tipo": "equipo", "tier_minimo": "estandar"},
+        )
+        self.assertEqual(resp_tier.status_code, 200)
+        self.assertEqual(
+            [item["nombre"] for item in resp_tier.json()["results"]],
+            ["Osciloscopio Digital"],
+        )
+
     def test_buscar_estructura_de_resultados_incluye_campos_esperados(self):
         # Criterio 4: nombre, categoría (tipo), estado, disponibilidad (unidades_disponibles)
         respuesta = self.client.get(self.BUSCAR_URL, {"q": "Tanenbaum"})
@@ -1291,6 +1383,7 @@ class FotoMaterialServiceTestCase(ConMediaTemporal):
 
     def test_registra_material_con_foto(self):
         material = registrar_material(
+            precio=Decimal("50.01"),
             nombre="Proyector Epson",
             codigo_material="INV-001",
             tipo="equipo",
@@ -1302,6 +1395,7 @@ class FotoMaterialServiceTestCase(ConMediaTemporal):
 
     def test_la_foto_es_opcional(self):
         material = registrar_material(
+            precio=Decimal("50.01"),
             nombre="Cable HDMI", codigo_material="OBJ-001", tipo="objeto"
         )
 
@@ -1309,6 +1403,7 @@ class FotoMaterialServiceTestCase(ConMediaTemporal):
 
     def test_la_foto_se_guarda_bajo_inventario_con_fecha_y_token(self):
         material = registrar_material(
+            precio=Decimal("50.01"),
             nombre="Cable HDMI",
             codigo_material="OBJ-001",
             tipo="objeto",
@@ -1326,12 +1421,14 @@ class FotoMaterialServiceTestCase(ConMediaTemporal):
     def test_el_nombre_del_archivo_no_depende_del_original(self):
         """Dos materiales con el mismo archivo no pueden pisarse (criterio 9)."""
         primero = registrar_material(
+            precio=Decimal("50.01"),
             nombre="Cable",
             codigo_material="OBJ-001",
             tipo="objeto",
             foto=imagen_en_memoria("JPEG", "foto.jpg"),
         )
         segundo = registrar_material(
+            precio=Decimal("50.01"),
             nombre="Cable de repuesto",
             codigo_material="OBJ-002",
             tipo="objeto",
@@ -1346,6 +1443,7 @@ class FotoMaterialServiceTestCase(ConMediaTemporal):
         for indice, formato in enumerate(["JPEG", "PNG", "WEBP"], start=1):
             with self.subTest(formato=formato):
                 material = registrar_material(
+                    precio=Decimal("50.01"),
                     nombre=f"Material {formato}",
                     codigo_material=f"OBJ-{indice:03d}",
                     tipo="objeto",
@@ -1356,6 +1454,7 @@ class FotoMaterialServiceTestCase(ConMediaTemporal):
     def test_rechaza_foto_sobre_el_limite(self):
         with self.assertRaises(ValidationError) as contexto:
             registrar_material(
+                precio=Decimal("50.01"),
                 nombre="Foto pesada",
                 codigo_material="OBJ-001",
                 tipo="objeto",
@@ -1368,6 +1467,7 @@ class FotoMaterialServiceTestCase(ConMediaTemporal):
     def test_rechaza_formato_no_permitido(self):
         with self.assertRaises(ValidationError) as contexto:
             registrar_material(
+                precio=Decimal("50.01"),
                 nombre="Foto gif",
                 codigo_material="OBJ-001",
                 tipo="objeto",
@@ -1379,6 +1479,7 @@ class FotoMaterialServiceTestCase(ConMediaTemporal):
 
     def test_reemplazar_la_foto_borra_la_anterior(self):
         material = registrar_material(
+            precio=Decimal("50.01"),
             nombre="Proyector",
             codigo_material="INV-001",
             tipo="equipo",
@@ -1399,6 +1500,7 @@ class FotoMaterialServiceTestCase(ConMediaTemporal):
 
     def test_editar_sin_tocar_la_foto_no_la_borra(self):
         material = registrar_material(
+            precio=Decimal("50.01"),
             nombre="Proyector",
             codigo_material="INV-001",
             tipo="equipo",
@@ -1414,6 +1516,7 @@ class FotoMaterialServiceTestCase(ConMediaTemporal):
 
     def test_quitar_la_foto_deja_el_material_sin_imagen(self):
         material = registrar_material(
+            precio=Decimal("50.01"),
             nombre="Proyector",
             codigo_material="INV-001",
             tipo="equipo",
@@ -1456,6 +1559,7 @@ class FotoSerializadorTestCase(ConMediaTemporal):
 
     def test_antepone_el_origen_publico_a_la_ruta_local(self):
         material = registrar_material(
+            precio=Decimal("50.01"),
             nombre="Proyector",
             codigo_material="INV-001",
             tipo="equipo",
@@ -1472,6 +1576,7 @@ class FotoSerializadorTestCase(ConMediaTemporal):
     def test_sin_foto_devuelve_cadena_vacia(self):
         """El frontend distingue 'no hay foto' con una cadena, no con null."""
         material = registrar_material(
+            precio=Decimal("50.01"),
             nombre="Cable", codigo_material="OBJ-001", tipo="objeto"
         )
 
@@ -1500,6 +1605,7 @@ class FotoContratoEntradaTestCase(SimpleTestCase):
                         "nombre": "Cable",
                         "codigo_material": "OBJ-1",
                         "tipo": "objeto",
+                        "precio": "0.00",
                         "foto": imagen_en_memoria(formato),
                     }
                 )
@@ -1561,7 +1667,12 @@ class FotoContratoEntradaTestCase(SimpleTestCase):
 
     def test_la_foto_no_es_obligatoria_en_el_alta(self):
         serializer = MaterialRegistroSerializer(
-            data={"nombre": "Cable", "codigo_material": "OBJ-1", "tipo": "objeto"}
+            data={
+                "nombre": "Cable",
+                "codigo_material": "OBJ-1",
+                "tipo": "objeto",
+                "precio": "0.00",
+            }
         )
 
         self.assertTrue(serializer.is_valid(), serializer.errors)
@@ -1648,6 +1759,7 @@ class MaterialesFotoApiTestCase(EscenariosDeMaterialApi):
 
     def test_patch_reemplaza_la_foto(self):
         material = registrar_material(
+            precio=Decimal("50.01"),
             nombre="Proyector",
             codigo_material="INV-001",
             tipo="equipo",
@@ -1770,7 +1882,7 @@ class RegistroMaterialMultipleAPITestCase(EscenariosDeMaterialApi):
         self.assertEqual(InstanciaMaterial.objects.count(), 0)
 
     def test_codigo_existente_indica_fila_y_responde_409(self):
-        existente = registrar_material(nombre="Existente", codigo_material="EX-01", tipo="equipo")
+        existente = registrar_material(precio=Decimal("50.01"), nombre="Existente", codigo_material="EX-01", tipo="equipo")
         self._autenticar("otro.gestor@unsa.edu.pe", "gestor")
         respuesta = self.client.post(
             self.LIST_URL,
@@ -1863,6 +1975,7 @@ class InstanciaMaterialModelTestCase(TestCase):
 
     def test_registrar_material_crea_instancias_automaticas(self):
         mat = registrar_material(
+            precio=Decimal("50.01"),
             nombre="Libro CLRS",
             codigo_material="LIB-CLRS",
             tipo="libro",
@@ -1877,6 +1990,7 @@ class InstanciaMaterialModelTestCase(TestCase):
 
     def test_registrar_lote_no_genera_numeros_de_serie(self):
         mat = registrar_material(
+            precio=Decimal("50.01"),
             nombre="Libro CLRS",
             codigo_material="LIB-CLRS-SERIE",
             tipo="libro",
@@ -1890,6 +2004,7 @@ class InstanciaMaterialModelTestCase(TestCase):
 
     def test_resumen_estados_de_material(self):
         mat = registrar_material(
+            precio=Decimal("50.01"),
             nombre="Arduino Mega",
             codigo_material="EQ-ARD",
             tipo="equipo",
@@ -2003,6 +2118,7 @@ class InstanciaMaterialAPITestCase(ConMediaTemporal, APITestCase):
         Rol.objects.get_or_create(nombre="prestatario")
 
         self.material = registrar_material(
+            precio=Decimal("50.01"),
             nombre="Osciloscopio Digital",
             codigo_material="EQ-OSC-01",
             tipo="equipo",
@@ -2015,6 +2131,7 @@ class InstanciaMaterialAPITestCase(ConMediaTemporal, APITestCase):
             apellido="Inventario",
             email=email,
             dni="12345678",
+            telefono="987654321",
             tipo="docente",
             facultad="Ingeniería de Producción y Servicios",
             password="Password123!",
@@ -2315,6 +2432,7 @@ class InstanciaMaterialAPITestCase(ConMediaTemporal, APITestCase):
 
     def test_no_eliminar_por_separado_el_ultimo_ejemplar(self):
         material = registrar_material(
+            precio=Decimal("50.01"),
             nombre="Unidad única",
             codigo_material="EQ-UNICO-DELETE",
             tipo="equipo",
@@ -2382,11 +2500,18 @@ class CalculoPuntosPorRangoPrecioTestCase(EscenariosDeMaterialApi):
 
     def test_registrar_material_con_precio_aplica_sugerencia_del_rango(self):
         casos = [
-            ("PREC-01", Decimal("35.00"), False, "estandar", (10, 5, 15, 30)),
-            ("PREC-02", Decimal("180.00"), False, "estandar", (15, 10, 30, 60)),
-            ("PREC-03", Decimal("350.00"), True, "avanzado", (20, 15, 45, 90)),
-            ("PREC-04", Decimal("1200.00"), True, "avanzado", (25, 20, 65, 130)),
-            ("PREC-05", Decimal("2500.00"), True, "avanzado", (30, 25, 90, 180)),
+            ("PREC-01", Decimal("35.00"), False, "restringido", (10, 5, 15, 30)),
+            ("PREC-02", Decimal("50.00"), False, "restringido", (10, 5, 15, 30)),
+            ("PREC-03", Decimal("50.01"), False, "restringido", (15, 10, 30, 60)),
+            ("PREC-04", Decimal("100.00"), False, "restringido", (15, 10, 30, 60)),
+            ("PREC-05", Decimal("100.01"), False, "estandar", (15, 10, 30, 60)),
+            ("PREC-06", Decimal("180.00"), False, "estandar", (15, 10, 30, 60)),
+            ("PREC-07", Decimal("200.00"), False, "estandar", (15, 10, 30, 60)),
+            ("PREC-08", Decimal("200.01"), False, "estandar", (20, 15, 45, 90)),
+            ("PREC-09", Decimal("400.00"), False, "estandar", (20, 15, 45, 90)),
+            ("PREC-10", Decimal("400.01"), True, "avanzado", (20, 15, 45, 90)),
+            ("PREC-11", Decimal("1200.00"), True, "avanzado", (25, 20, 65, 130)),
+            ("PREC-12", Decimal("2500.00"), True, "avanzado", (30, 25, 90, 180)),
         ]
         for codigo, precio, alto_valor, tier, (bonif, tard, parcial, total) in casos:
             with self.subTest(codigo=codigo, precio=precio):
@@ -2402,6 +2527,50 @@ class CalculoPuntosPorRangoPrecioTestCase(EscenariosDeMaterialApi):
                 self.assertEqual(material.deduccion_tardanza, tard)
                 self.assertEqual(material.deduccion_dano_parcial, parcial)
                 self.assertEqual(material.deduccion_dano_total, total)
+
+    def test_tier_sugerido_por_precio_y_fronteras(self):
+        casos = [
+            (Decimal("0.00"), "restringido"),
+            (Decimal("50.00"), "restringido"),
+            (Decimal("50.01"), "restringido"),
+            (Decimal("100.00"), "restringido"),
+            (Decimal("100.01"), "estandar"),
+            (Decimal("200.00"), "estandar"),
+            (Decimal("400.00"), "estandar"),
+            (Decimal("400.01"), "avanzado"),
+            ("450.00", "avanzado"),
+        ]
+        for precio, tier in casos:
+            with self.subTest(precio=precio):
+                self.assertEqual(tier_minimo_sugerido_por_precio(precio), tier)
+
+        for invalido in (None, "", Decimal("-0.01"), -10, "no-numero", True, False):
+            with self.subTest(invalido=invalido):
+                self.assertIsNone(tier_minimo_sugerido_por_precio(invalido))
+
+    def test_registrar_material_respeta_tier_explicito_entre_100_y_400(self):
+        material = registrar_material(
+            nombre="Cámara intermedia",
+            codigo_material="PREC-EXPLICITO-01",
+            tipo="equipo",
+            precio=Decimal("250.00"),
+            tier_minimo_requerido="estandar",
+        )
+
+        self.assertFalse(material.es_alto_valor)
+        self.assertEqual(material.tier_minimo_requerido, "estandar")
+
+    def test_registrar_material_fuerza_avanzado_sobre_400_aunque_se_indique_otro_tier(self):
+        material = registrar_material(
+            nombre="Equipo costoso",
+            codigo_material="PREC-EXPLICITO-02",
+            tipo="equipo",
+            precio=Decimal("450.00"),
+            tier_minimo_requerido="estandar",
+        )
+
+        self.assertTrue(material.es_alto_valor)
+        self.assertEqual(material.tier_minimo_requerido, "avanzado")
 
     def test_registrar_material_con_precio_respeta_puntos_personalizados(self):
         material = registrar_material(
@@ -2481,6 +2650,40 @@ class CalculoPuntosPorRangoPrecioTestCase(EscenariosDeMaterialApi):
         self.assertEqual(actualizado.deduccion_dano_parcial, 15)
         self.assertEqual(actualizado.deduccion_dano_total, 30)
 
+    def test_actualizar_precio_reasigna_tier_sugerido_y_respeta_explicito(self):
+        material = registrar_material(
+            nombre="Tablet",
+            codigo_material="PREC-TIER-UPD-01",
+            tipo="equipo",
+            precio=Decimal("40.00"),
+        )
+        self.assertEqual(material.tier_minimo_requerido, "restringido")
+
+        material = actualizar_material(material.id, precio=Decimal("120.00"))
+        self.assertEqual(material.tier_minimo_requerido, "estandar")
+        self.assertFalse(material.es_alto_valor)
+
+        material = actualizar_material(
+            material.id,
+            precio=Decimal("250.00"),
+            tier_minimo_requerido="estandar",
+        )
+        self.assertEqual(material.tier_minimo_requerido, "estandar")
+
+        material = actualizar_material(material.id, precio=Decimal("450.00"))
+        self.assertEqual(material.tier_minimo_requerido, "avanzado")
+        self.assertTrue(material.es_alto_valor)
+
+    def test_api_post_sin_precio_devuelve_error(self):
+        self._autenticar("gestor.precio.obligatorio@unsa.edu.pe", "gestor")
+        payload = self._payload_valido(codigo_material="API-SIN-PRECIO")
+        payload.pop("precio")
+
+        respuesta = self.client.post(self.LIST_URL, payload, format="json")
+
+        self.assertEqual(respuesta.status_code, 400)
+        self.assertIn("precio", respuesta.json())
+
     def test_api_post_con_precio_aplica_sugerencia_y_permite_sobrescribir(self):
         self._autenticar("gestor.precio.sugerido@unsa.edu.pe", "gestor")
 
@@ -2488,7 +2691,7 @@ class CalculoPuntosPorRangoPrecioTestCase(EscenariosDeMaterialApi):
             self.LIST_URL,
             self._payload_valido(
                 codigo_material="API-PREC-01",
-                precio="350.00",
+                precio="450.00",
             ),
             format="json",
         )
@@ -2505,7 +2708,7 @@ class CalculoPuntosPorRangoPrecioTestCase(EscenariosDeMaterialApi):
             self.LIST_URL,
             self._payload_valido(
                 codigo_material="API-PREC-02",
-                precio="350.00",
+                precio="450.00",
                 bonificacion_tiempo=35,
             ),
             format="json",

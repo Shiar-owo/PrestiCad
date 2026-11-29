@@ -8,9 +8,19 @@ import EstadoVacio from '../ui/EstadoVacio'
 import DetallePrestamo from './DetallePrestamo'
 import FiltroPrestamos from './FiltroPrestamos'
 import { esDevoluble } from '../../constantes/devolucion'
+import ControlesPaginacion from '../ui/ControlesPaginacion'
 
-export default function ListaPrestamos({ prestamos, onSeleccionar, onDevolucion }) {
-  const [filtro, setFiltro] = useState('todos')
+export default function ListaPrestamos({
+  prestamos,
+  totalPrestamos = prestamos.length,
+  filtro = 'todos',
+  onCambiarFiltro = () => {},
+  busquedaNombre = '',
+  pagina = 1,
+  onCambiarPagina = () => {},
+  onSeleccionar,
+  onDevolucion,
+}) {
   const [seleccionado, setSeleccionado] = useState(null)
   const ordenados = ordenarPrestamos(prestamos)
   const visibles = filtrarPrestamos(ordenados, filtro)
@@ -29,19 +39,25 @@ export default function ListaPrestamos({ prestamos, onSeleccionar, onDevolucion 
       <div className="mb-4 flex flex-col gap-3 rounded-2xl border border-borde bg-superficie p-4 shadow-sm sm:flex-row sm:items-end sm:justify-between sm:p-5">
         <div>
           <h3 className="text-lg font-bold text-texto">Tus registros</h3>
-          <p className="mt-0.5 text-xs text-texto-suave">{visibles.length} de {ordenados.length} préstamos</p>
+          <p className="mt-0.5 text-xs text-texto-suave">
+            {visibles.length} en esta página de {totalPrestamos} préstamos
+          </p>
         </div>
-        <FiltroPrestamos estado={filtro} onCambiar={setFiltro} />
+        <FiltroPrestamos estado={filtro} onCambiar={onCambiarFiltro} />
       </div>
 
       {visibles.length === 0 ? (
         <div className="mt-4">
           <EstadoVacio
-            titulo={ordenados.length === 0 ? 'Aún no tienes préstamos' : 'Sin préstamos con este estado'}
+            titulo={
+              totalPrestamos === 0 && !busquedaNombre && filtro === 'todos'
+                ? 'Aún no tienes préstamos'
+                : 'Sin préstamos para esta búsqueda'
+            }
             mensaje={
-              ordenados.length === 0
+              totalPrestamos === 0 && !busquedaNombre && filtro === 'todos'
                 ? 'Tus préstamos aparecerán aquí cuando el gestor registre una entrega.'
-                : 'Prueba con otro filtro de estado.'
+                : 'Prueba con otro nombre de material o cambia el filtro de estado.'
             }
           />
         </div>
@@ -139,6 +155,13 @@ export default function ListaPrestamos({ prestamos, onSeleccionar, onDevolucion 
           )})}
         </div>
       )}
+
+      <ControlesPaginacion
+        pagina={pagina}
+        total={totalPrestamos}
+        tamano={12}
+        onCambiar={onCambiarPagina}
+      />
     </section>
   )
 }

@@ -8,20 +8,13 @@ from apps.usuarios.models import Credencial, Rol, Usuario
 
 USUARIOS_PRUEBA = (
     {
-        "email": "prestatario@presticad.test",
-        "nombre": "Prueba",
-        "apellido": "Prestatario",
-        "dni": "70000001",
-        "tipo": "alumno",
-        "rol": "prestatario",
-    },
-    {
         "email": "administrador@presticad.test",
         "nombre": "Prueba",
         "apellido": "Administrador",
         "dni": "70000002",
         "tipo": "administrativo",
         "rol": "administrador",
+        "telefono": "+51990000054",
     },
     {
         "email": "gestor@presticad.test",
@@ -30,12 +23,13 @@ USUARIOS_PRUEBA = (
         "dni": "70000003",
         "tipo": "administrativo",
         "rol": "gestor",
+        "telefono": "+51990000055",
     },
 )
 
 
 class Command(BaseCommand):
-    help = "Crea las cuentas de prueba compartidas (DEBUG o CREAR_USUARIOS_PRUEBA=true)."
+    help = "Crea las cuentas de administrador y gestor para pruebas."
 
     def handle(self, *args, **options):
         if not (settings.DEBUG or settings.CREAR_USUARIOS_PRUEBA):
@@ -66,6 +60,9 @@ class Command(BaseCommand):
                     "estado": "activo",
                 },
             )
+            if not usuario.telefono:
+                usuario.telefono = datos_usuario["telefono"]
+                usuario.save(update_fields=("telefono",))
             _, credencial_creada = Credencial.objects.get_or_create(
                 email=usuario.email,
                 defaults={

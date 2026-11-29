@@ -315,6 +315,7 @@ def crear_usuario(email, dni, rol="prestatario", **cambios):
         apellido="Torres",
         email=email,
         dni=dni,
+        telefono="987654321",
         tipo="docente",
         facultad="Ingeniería",
         password="ClaveSegura123",
@@ -337,6 +338,7 @@ def crear_material(**cambios):
     if "tiempo_maximo_prestamo" not in cambios and "tier_minimo_requerido" not in cambios:
         datos["tiempo_maximo_prestamo"] = 4320
     datos.update(cambios)
+    datos.setdefault("precio", "450.00" if datos.get("es_alto_valor") else "50.01")
     material = registrar_material(**datos)
     if estado:
         material.estado = estado
@@ -724,6 +726,8 @@ class RegistrarPrestamoServiceTestCase(TestCase):
         self.assertEqual(Prestamo.objects.count(), 0)
 
     def test_exige_ambos_pdf_para_material_de_alto_valor(self):
+        self.prestatario.reputacion_tier = "avanzado"
+        self.prestatario.save(update_fields=["reputacion_tier"])
         material = crear_material(codigo_material="EQ-003", es_alto_valor=True)
 
         with self.assertRaises(PrestamoError) as contexto:
@@ -761,6 +765,8 @@ class RegistrarPrestamoServiceTestCase(TestCase):
         self.assertEqual(Prestamo.objects.count(), 0)
 
     def test_si_falla_el_registro_de_garantia_no_quedan_archivos_ni_prestamo(self):
+        self.prestatario.reputacion_tier = "avanzado"
+        self.prestatario.save(update_fields=["reputacion_tier"])
         material = crear_material(codigo_material="EQ-004", es_alto_valor=True)
         guardar_garantia = Garantia.save
 
@@ -1973,6 +1979,8 @@ class RegistrarPrestamoAPITestCase(APITestCase):
 
     def test_post_multipart_registra_garantia_y_parsea_checklist_json(self):
         self._iniciar_sesion(self.gestor)
+        self.prestatario.reputacion_tier = "avanzado"
+        self.prestatario.save(update_fields=["reputacion_tier"])
         material = crear_material(
             codigo_material="API-ALTO-VALOR",
             es_alto_valor=True,
@@ -2005,6 +2013,8 @@ class RegistrarPrestamoAPITestCase(APITestCase):
 
     def test_post_sin_pdf_rechaza_material_de_alto_valor(self):
         self._iniciar_sesion(self.gestor)
+        self.prestatario.reputacion_tier = "avanzado"
+        self.prestatario.save(update_fields=["reputacion_tier"])
         material = crear_material(
             codigo_material="API-ALTO-SIN-PDF",
             es_alto_valor=True,
@@ -2418,7 +2428,11 @@ class DescargarGarantiaAPITestCase(APITestCase):
             "20000302",
             rol="administrador",
         )
-        self.prestatario = crear_usuario("prestatario-garantia@unsa.edu.pe", "20000303")
+        self.prestatario = crear_usuario(
+            "prestatario-garantia@unsa.edu.pe",
+            "20000303",
+            reputacion_tier="avanzado",
+        )
         self.material = crear_material(
             codigo_material="GARANTIA-API-001",
             es_alto_valor=True,

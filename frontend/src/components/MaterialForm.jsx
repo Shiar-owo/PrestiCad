@@ -9,9 +9,11 @@ import {
 } from '../validaciones'
 import {
   ETIQUETAS_ESTADO,
+  ETIQUETAS_TIER,
   OPCIONES_TIER,
   OPCIONES_TIPO,
   UMBRAL_PRECIO_ALTO_VALOR,
+  UMBRAL_PRECIO_TIER_RESTRINGIDO,
 } from '../constantes/catalogo'
 import {
   DURACION_MAXIMA_MATERIAL_MINUTOS,
@@ -44,6 +46,10 @@ import {
   formatearRangoPrecio,
   obtenerRangoPrecio,
 } from '../inventario/puntosPorPrecio'
+import {
+  requiereConfirmacionTier,
+  tierSugeridoPorPrecio,
+} from '../inventario/tierPorPrecio'
 import Campo from './ui/Campo'
 import Boton from './ui/Boton'
 import Tarjeta from './ui/Tarjeta'
@@ -244,7 +250,6 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
   const [alcanceEdicion, setAlcanceEdicion] = useState(null)
   const contadorIds = useRef(0)
   const urlsTemporales = useRef(new Set())
-  const tierPrevioAAltoValor = useRef(null)
   const enviandoRef = useRef(false)
   const [datos, setDatos] = useState(() => crearDatosIniciales(material))
   const [reposicionVinculadaAlPrecio, setReposicionVinculadaAlPrecio] = useState(() =>
@@ -266,6 +271,7 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
   const [mostrarErroresEmergente, setMostrarErroresEmergente] = useState(false)
   const [estadoGeneralModificado, setEstadoGeneralModificado] = useState(false)
   const [estadoPendienteConfirmacion, setEstadoPendienteConfirmacion] = useState(null)
+  const [tierPendienteConfirmacion, setTierPendienteConfirmacion] = useState(null)
 
   useEffect(() => () => {
     urlsTemporales.current.forEach((url) => URL.revokeObjectURL(url))
@@ -336,6 +342,7 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
   }
 
   const rangoPrecioActual = obtenerRangoPrecio(datos.precio)
+  const tierSugeridoActual = tierSugeridoPorPrecio(datos.precio)
   const puntosSugeridosActuales = calcularPuntosSugeridosPorPrecio(datos.precio)
   const puntosCoincidenConPrecio = coincidenPuntosConSugerencia(datos, puntosSugeridosActuales)
 
@@ -355,19 +362,29 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
     setPuntosVinculadosAlPrecio(true)
   }
 
+  function aplicarTier(valor) {
+    setDatos((previos) => {
+      const defaultTiempoTier =
+        TIEMPO_MAXIMO_DEFAULT_POR_TIER[valor] || TIEMPO_MAXIMO_DEFAULT_POR_TIER.estandar
+      return {
+        ...previos,
+        tier_minimo_requerido: valor,
+        ...(!previos.tiempo_maximo_personalizado
+          ? {
+            tiempo_maximo_dias: String(Math.floor(defaultTiempoTier.minutos / 1440)),
+            tiempo_maximo_horas: String(Math.floor((defaultTiempoTier.minutos % 1440) / 60)),
+            tiempo_maximo_minutos: String(defaultTiempoTier.minutos % 60),
+            tiempo_maximo_personalizado: false,
+          }
+          : {}),
+      }
+    })
+  }
+
   function actualizar(campo, valor) {
     if (campo === 'precio') {
-      const antesEsAltoValor = Number(datos.precio) > UMBRAL_PRECIO_ALTO_VALOR
-      const ahoraEsAltoValor = Number(valor) > UMBRAL_PRECIO_ALTO_VALOR
-      if (!antesEsAltoValor && ahoraEsAltoValor) {
-        tierPrevioAAltoValor.current = datos.tier_minimo_requerido
-      }
-      const tierAutomatico = ahoraEsAltoValor
-        ? 'avanzado'
-        : antesEsAltoValor
-          ? (tierPrevioAAltoValor.current || 'estandar')
-          : datos.tier_minimo_requerido
-      if (antesEsAltoValor && !ahoraEsAltoValor) tierPrevioAAltoValor.current = null
+      const tierAutomatico = tierSugeridoPorPrecio(valor) || datos.tier_minimo_requerido
+      setTierPendienteConfirmacion(null)
       const sugeridosPrecio = calcularPuntosSugeridosPorPrecio(valor)
       if (reposicionVinculadaAlPrecio) {
         setErrores((previos) => ({
@@ -410,22 +427,11 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
       }))
     }
     if (campo === 'tier_minimo_requerido') {
-      setDatos((previos) => {
-        const defaultTiempoTier =
-          TIEMPO_MAXIMO_DEFAULT_POR_TIER[valor] || TIEMPO_MAXIMO_DEFAULT_POR_TIER.estandar
-        return {
-          ...previos,
-          tier_minimo_requerido: valor,
-          ...(!previos.tiempo_maximo_personalizado
-            ? {
-              tiempo_maximo_dias: String(Math.floor(defaultTiempoTier.minutos / 1440)),
-              tiempo_maximo_horas: String(Math.floor((defaultTiempoTier.minutos % 1440) / 60)),
-              tiempo_maximo_minutos: String(defaultTiempoTier.minutos % 60),
-              tiempo_maximo_personalizado: false,
-            }
-            : {}),
-        }
-      })
+      if (requiereConfirmacionTier(datos.precio, valor)) {
+        setTierPendienteConfirmacion(valor)
+        return
+      }
+      aplicarTier(valor)
       return
     }
     if (!esEdicion && datos.modo === 'detalle' && campo === 'estado') {
@@ -894,6 +900,68 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
         </div>
       )}
 
+      {tierPendienteConfirmacion && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          onMouseDown={(evento) => {
+            if (evento.target === evento.currentTarget) setTierPendienteConfirmacion(null)
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirmar-tier-titulo"
+            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-borde bg-white p-6 shadow-xl dark:bg-superficie"
+          >
+            <h3 id="confirmar-tier-titulo" className="text-lg font-bold text-texto">
+              Confirmar cambio de Tier
+            </h3>
+            <p className="mt-2 text-sm text-texto">
+              El precio actual sugiere el Tier{' '}
+              <strong>{ETIQUETAS_TIER[tierSugeridoActual] || tierSugeridoActual}</strong>, pero elegiste{' '}
+              <strong>{ETIQUETAS_TIER[tierPendienteConfirmacion] || tierPendienteConfirmacion}</strong>.
+            </p>
+            <p className="mt-3 text-sm font-semibold text-texto">
+              Precio actual: S/ {Number(datos.precio).toLocaleString('es-PE', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}
+            </p>
+            <div className="mt-2 text-sm text-texto-suave">
+              <p className="font-medium text-texto">Rangos de Tier sugeridos por precio:</p>
+              <ul className="mt-1 list-inside list-disc space-y-1">
+                <li>Restringido: S/ 0.00 a S/ {UMBRAL_PRECIO_TIER_RESTRINGIDO.toFixed(2)}</li>
+                <li>
+                  Estándar: S/ {(UMBRAL_PRECIO_TIER_RESTRINGIDO + 0.01).toFixed(2)} a S/ {UMBRAL_PRECIO_ALTO_VALOR.toFixed(2)}
+                </li>
+                <li>Avanzado obligatorio y Alto valor: más de S/ {UMBRAL_PRECIO_ALTO_VALOR.toFixed(2)}</li>
+              </ul>
+            </div>
+            <p className="mt-2 text-sm text-texto-suave">
+              El Tier elegido se mantendrá hasta que cambies el precio del material.
+            </p>
+            <div className="mt-6 flex flex-wrap justify-end gap-2">
+              <Boton
+                tipo="button"
+                variante="secundario"
+                onClick={() => setTierPendienteConfirmacion(null)}
+              >
+                Cancelar
+              </Boton>
+              <Boton
+                tipo="button"
+                onClick={() => {
+                  aplicarTier(tierPendienteConfirmacion)
+                  setTierPendienteConfirmacion(null)
+                }}
+              >
+                Sí, usar este Tier
+              </Boton>
+            </div>
+          </section>
+        </div>
+      )}
+
       {mostrarErroresEmergente && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
@@ -1052,7 +1120,7 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
             onCambio={(evento) => actualizar('precio', evento.target.value)}
             error={errores.precio}
             requerido
-            ayuda={`Los materiales con precio mayor a S/ ${UMBRAL_PRECIO_ALTO_VALOR} se clasifican automáticamente como Alto valor. Además, el precio calcula automáticamente los puntos sugeridos de reputación según su rango.`}
+            ayuda={`Hasta S/ ${UMBRAL_PRECIO_TIER_RESTRINGIDO} se sugiere Tier Restringido; entre S/ ${(UMBRAL_PRECIO_TIER_RESTRINGIDO + 0.01).toFixed(2)} y S/ ${UMBRAL_PRECIO_ALTO_VALOR}, Tier Estándar. Un precio mayor a S/ ${UMBRAL_PRECIO_ALTO_VALOR} clasifica el material como Alto valor y exige Tier Avanzado. Además, el precio calcula automáticamente los puntos sugeridos de reputación según su rango.`}
           />
 
           <EncabezadoSeccion>Ficha técnica</EncabezadoSeccion>
@@ -1347,7 +1415,9 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
               deshabilitado={Number(datos.precio) > UMBRAL_PRECIO_ALTO_VALOR}
               ayuda={Number(datos.precio) > UMBRAL_PRECIO_ALTO_VALOR
                 ? 'Alto valor requiere Tier Avanzado.'
-                : ''}
+                : tierSugeridoActual
+                  ? `Sugerido por el precio: ${ETIQUETAS_TIER[tierSugeridoActual]}. Si eliges otro Tier, se pedirá confirmación.`
+                  : ''}
             />
             <div className="grid content-start gap-2">
               <span className="text-sm font-semibold text-texto">Tiempo máximo de préstamo</span>

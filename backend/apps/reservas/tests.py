@@ -132,6 +132,7 @@ def crear_usuario(email, dni, rol="prestatario", **cambios):
         apellido="Torres",
         email=email,
         dni=dni,
+        telefono="987654321",
         tipo="estudiante",
         facultad="Ingeniería",
         password="ClaveSegura123!",
@@ -153,6 +154,7 @@ def crear_material(**cambios):
         "tier_minimo_requerido": "estandar",
     }
     datos.update(cambios)
+    datos.setdefault("precio", "50.01")
     return registrar_material(**datos)
 
 
@@ -1001,6 +1003,7 @@ class ReservasCalendarioTestCase(APITestCase):
         reserva_2 = crear_reserva(
             usuario=self.prestatario_2,
             material_id=self.material.id,
+            instancia_id=reserva_1.instancia_id,
             justificacion="Proyecto miércoles",
             fecha_inicio=proximo_miercoles,
             fecha_fin=miercoles_fin,

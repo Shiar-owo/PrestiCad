@@ -14,7 +14,8 @@ TIPOS_MATERIAL = [
     ("objeto", "Objeto"),
 ]
 
-UMBRAL_PRECIO_ALTO_VALOR = 200
+UMBRAL_PRECIO_ALTO_VALOR = 400
+UMBRAL_PRECIO_TIER_RESTRINGIDO = Decimal("100.00")
 
 ESTADOS_MATERIAL = [
     ("disponible", "Disponible"),
@@ -77,7 +78,7 @@ CAMPOS_PUNTOS_REPUTACION = (
 )
 
 # Rangos de precio (en S/) para sugerir parámetros de reputación (PRTCAD-233).
-# El corte en S/ 200.00 coincide exactamente con UMBRAL_PRECIO_ALTO_VALOR.
+# Estos rangos son independientes del umbral de Alto valor y Tier Avanzado.
 RANGOS_PRECIO_PUNTOS_REPUTACION = (
     {
         "codigo": "economico",

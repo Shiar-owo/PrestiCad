@@ -1,8 +1,8 @@
 import { useContext, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { AlertTriangle, Ban, CalendarCheck2, CircleCheck, ClipboardCheck, Eye, Search, Sparkles, UserRound } from 'lucide-react'
+import { AlertTriangle, Ban, CalendarCheck2, CircleCheck, ClipboardCheck, Eye, Search, Sparkles, UserPlus, UserRound } from 'lucide-react'
 
-import { api } from '../api/client'
+import { api, ErrorApi } from '../api/client'
 import SesionContext from '../contextos/SesionContext'
 import useTituloPagina from '../hooks/useTituloPagina'
 import Campo from '../components/ui/Campo'
@@ -13,6 +13,13 @@ import EstadoVacio from '../components/ui/EstadoVacio'
 import ControlesPaginacion from '../components/ui/ControlesPaginacion'
 import BadgeEstado from '../components/ui/BadgeEstado'
 import ResumenTier from '../components/ui/ResumenTier'
+import ModalCrearUsuario from '../components/ModalCrearUsuario'
+import {
+  DATOS_INICIALES_REGISTRO,
+  DOMINIO_INSTITUCIONAL,
+  mapearErroresRegistroApi,
+} from './RegistroUsuario'
+import { ETIQUETAS_ROL, ETIQUETAS_TIER } from '../constantes/roles'
 import Boton from '../components/ui/Boton'
 import ExitoModal from '../components/ui/ExitoModal'
 
@@ -27,10 +34,85 @@ const ETIQUETAS_TIPO = {
   administrativo: 'Administrativo',
 }
 
-const ETIQUETAS_ROL = {
-  prestatario: 'Prestatario',
-  ...Object.fromEntries(OPCIONES_ROL.map(({ valor, etiqueta }) => [valor, etiqueta])),
+export const OPCIONES_FILTRO_ROL = [
+  { valor: '', etiqueta: 'Todos los roles' },
+  ...Object.entries(ETIQUETAS_ROL).map(([valor, etiqueta]) => ({ valor, etiqueta })),
+]
+
+export const OPCIONES_FILTRO_REPUTACION = [
+  { valor: '', etiqueta: 'Todas las reputaciones' },
+  { valor: 'restringido', etiqueta: ETIQUETAS_TIER.restringido },
+  { valor: 'estandar', etiqueta: ETIQUETAS_TIER.estandar },
+  { valor: 'avanzado', etiqueta: ETIQUETAS_TIER.avanzado },
+]
+
+export const OPCIONES_FILTRO_TIPO = [
+  { valor: '', etiqueta: 'Todos los tipos' },
+  ...Object.entries(ETIQUETAS_TIPO).map(([valor, etiqueta]) => ({ valor, etiqueta })),
+]
+
+const ESTILOS_TIER = {
+  avanzado: 'bg-emerald-50 text-emerald-800 ring-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-700/60',
+  estandar: 'bg-blue-50 text-blue-800 ring-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:ring-blue-700/60',
+  restringido: 'bg-amber-50 text-amber-900 ring-amber-200 dark:bg-amber-500/15 dark:text-amber-200 dark:ring-amber-700/60',
 }
+
+const ESTILOS_ROL = {
+  administrador: {
+    badge: 'bg-violet-50 text-violet-800 ring-violet-200 dark:bg-violet-500/15 dark:text-violet-300 dark:ring-violet-700/60',
+    select: 'border-violet-300 bg-violet-50/80 text-violet-900 dark:border-violet-700/70 dark:bg-violet-500/15 dark:text-violet-200',
+  },
+  gestor: {
+    badge: 'bg-teal-50 text-teal-800 ring-teal-200 dark:bg-teal-500/15 dark:text-teal-300 dark:ring-teal-700/60',
+    select: 'border-teal-300 bg-teal-50/80 text-teal-900 dark:border-teal-700/70 dark:bg-teal-500/15 dark:text-teal-200',
+  },
+  prestatario: {
+    badge: 'bg-slate-100 text-slate-700 ring-slate-300 dark:bg-slate-500/15 dark:text-slate-300 dark:ring-slate-600/60',
+    select: 'border-borde bg-white text-texto dark:bg-superficie',
+  },
+}
+
+export function obtenerPresentacionRol(rol) {
+  const estilos = ESTILOS_ROL[rol] || ESTILOS_ROL.prestatario
+  return {
+    etiqueta: ETIQUETAS_ROL[rol] || rol,
+    ...estilos,
+  }
+}
+
+export function obtenerPresentacionReputacion(usuario) {
+  if (usuario?.rol !== 'prestatario') return null
+  const tier = usuario.reputacion_tier
+  return {
+    etiqueta: ETIQUETAS_TIER[tier] || tier || 'Sin tier',
+    estilo: ESTILOS_TIER[tier] || 'bg-superficie-alta text-texto ring-borde',
+  }
+}
+
+export function tieneFiltrosUsuariosActivos({
+  busquedaNombre = '',
+  filtroRol = '',
+  filtroReputacion = '',
+  filtroTipo = '',
+} = {}) {
+  return Boolean(busquedaNombre.trim() || filtroRol || filtroReputacion || filtroTipo)
+}
+
+export function construirParametrosUsuarios({
+  pagina = 1,
+  busquedaNombre = '',
+  filtroRol = '',
+  filtroReputacion = '',
+  filtroTipo = '',
+} = {}) {
+  const params = new URLSearchParams({ page: String(pagina), page_size: '25' })
+  if (busquedaNombre.trim()) params.set('q', busquedaNombre.trim())
+  if (filtroRol) params.set('rol', filtroRol)
+  if (filtroReputacion) params.set('reputacion_tier', filtroReputacion)
+  if (filtroTipo) params.set('tipo', filtroTipo)
+  return params
+}
+
 function UsuariosRoles() {
   useTituloPagina('Usuarios')
   const { usuario: usuarioAutenticado } = useContext(SesionContext)
@@ -46,12 +128,23 @@ function UsuariosRoles() {
   const [error, setError] = useState('')
   const [mensajeExito, setMensajeExito] = useState('')
   const [busquedaNombre, setBusquedaNombre] = useState('')
+  const [filtroRol, setFiltroRol] = useState('')
+  const [filtroReputacion, setFiltroReputacion] = useState('')
+  const [filtroTipo, setFiltroTipo] = useState('')
+  const [abrirModalCrear, setAbrirModalCrear] = useState(false)
+  const [borradorCreacion, setBorradorCreacion] = useState({ ...DATOS_INICIALES_REGISTRO, rol: 'gestor' })
+  const [erroresCreacion, setErroresCreacion] = useState({})
+  const [pendienteCreacion, setPendienteCreacion] = useState(null)
+  const [creandoPendiente, setCreandoPendiente] = useState(false)
   const solicitudRef = useRef(0)
 
   useEffect(() => {
-    const temporizador = setTimeout(() => cargarUsuarios(pagina, busquedaNombre), busquedaNombre ? 300 : 0)
+    const temporizador = setTimeout(
+      () => cargarUsuarios({ pagina, busquedaNombre, filtroRol, filtroReputacion, filtroTipo }),
+      busquedaNombre ? 300 : 0,
+    )
     return () => clearTimeout(temporizador)
-  }, [pagina, busquedaNombre])
+  }, [pagina, busquedaNombre, filtroRol, filtroReputacion, filtroTipo])
 
   useEffect(() => {
     if (!perfilSeleccionado) return undefined
@@ -62,13 +155,24 @@ function UsuariosRoles() {
     return () => document.removeEventListener('keydown', manejarEscape)
   }, [perfilSeleccionado])
 
-  async function cargarUsuarios(paginaSolicitada = pagina, q = busquedaNombre) {
+  async function cargarUsuarios({
+    pagina: paginaSolicitada = pagina,
+    busquedaNombre: q = busquedaNombre,
+    filtroRol: rol = filtroRol,
+    filtroReputacion: reputacion = filtroReputacion,
+    filtroTipo: tipo = filtroTipo,
+  } = {}) {
     const idSolicitud = ++solicitudRef.current
     setCargando(true)
     setError('')
     try {
-      const params = new URLSearchParams({ page: String(paginaSolicitada), page_size: '25' })
-      if (q.trim()) params.set('q', q.trim())
+      const params = construirParametrosUsuarios({
+        pagina: paginaSolicitada,
+        busquedaNombre: q,
+        filtroRol: rol,
+        filtroReputacion: reputacion,
+        filtroTipo: tipo,
+      })
       const datos = await api.get(`/usuarios/?${params}`)
       if (idSolicitud !== solicitudRef.current) return
       setUsuarios(Array.isArray(datos.results) ? datos.results : [])
@@ -138,6 +242,62 @@ function UsuariosRoles() {
   }
 
   const usuariosFiltrados = usuarios
+  const hayFiltrosActivos = tieneFiltrosUsuariosActivos({
+    busquedaNombre,
+    filtroRol,
+    filtroReputacion,
+    filtroTipo,
+  })
+
+  function limpiarFiltros() {
+    setBusquedaNombre('')
+    setFiltroRol('')
+    setFiltroReputacion('')
+    setFiltroTipo('')
+    setPagina(1)
+  }
+
+  function abrirNuevoUsuario() {
+    setBorradorCreacion({ ...DATOS_INICIALES_REGISTRO, rol: 'gestor' })
+    setErroresCreacion({})
+    setAbrirModalCrear(true)
+  }
+
+  async function confirmarCreacionDominioExterno() {
+    if (!pendienteCreacion) return
+    setCreandoPendiente(true)
+    try {
+      await api.post('/usuarios/', pendienteCreacion.payload)
+      const nombre = pendienteCreacion.payload.nombre
+      setPendienteCreacion(null)
+      setBorradorCreacion({ ...DATOS_INICIALES_REGISTRO, rol: 'gestor' })
+      setErroresCreacion({})
+      setMensajeExito(`Usuario ${nombre} creado correctamente.`)
+      cargarUsuarios({})
+    } catch (fallo) {
+      const erroresApi = fallo instanceof ErrorApi && fallo.datos
+        ? mapearErroresRegistroApi(fallo.datos)
+        : { formulario: 'No se pudo conectar con el servidor. Inténtalo de nuevo.' }
+      setBorradorCreacion(pendienteCreacion.datosFormulario)
+      setErroresCreacion(erroresApi)
+      setPendienteCreacion(null)
+      setAbrirModalCrear(true)
+    } finally {
+      setCreandoPendiente(false)
+    }
+  }
+
+  function renderizarReputacion(usuario) {
+    const presentacion = obtenerPresentacionReputacion(usuario)
+    if (!presentacion) {
+      return <span className="text-sm text-texto-suave">—</span>
+    }
+    return (
+      <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${presentacion.estilo}`}>
+        {presentacion.etiqueta}
+      </span>
+    )
+  }
 
   function renderizarAvatar(usuario) {
     const iniciales = `${usuario.nombre?.[0] || ''}${usuario.apellido?.[0] || ''}`.toUpperCase()
@@ -161,18 +321,29 @@ function UsuariosRoles() {
   }
 
   function renderizarRol(usuario, esCuentaPropia) {
+    const presentacion = obtenerPresentacionRol(usuario.rol)
     return esCuentaPropia || usuario.rol === 'prestatario' ? (
-      <span className="text-sm font-medium text-texto">
-        {ETIQUETAS_ROL[usuario.rol] || usuario.rol}
+      <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${presentacion.badge}`}>
+        {presentacion.etiqueta}
       </span>
     ) : (
-      <Campo
-        opciones={OPCIONES_ROL}
-        valor={usuario.rol}
-        onCambio={(evento) => cambiarRol(usuario.id, evento.target.value)}
-        deshabilitado={guardandoId === usuario.id}
-        className="w-full max-w-48"
-      />
+      <select
+        aria-label={`Rol de ${usuario.nombre} ${usuario.apellido}`}
+        value={usuario.rol}
+        disabled={guardandoId === usuario.id}
+        onChange={(evento) => cambiarRol(usuario.id, evento.target.value)}
+        className={`w-full max-w-48 rounded-lg border px-2.5 py-1.5 text-xs font-semibold focus:outline-acento-600 disabled:opacity-60 ${presentacion.select}`}
+      >
+        {OPCIONES_ROL.map((opcion) => (
+          <option
+            key={opcion.valor}
+            value={opcion.valor}
+            className="bg-white text-texto dark:bg-superficie"
+          >
+            {opcion.etiqueta}
+          </option>
+        ))}
+      </select>
     )
   }
 
@@ -222,11 +393,16 @@ function UsuariosRoles() {
   return (
     <section className="mx-auto w-full max-w-6xl px-4 py-8">
       <ExitoModal mensaje={mensajeExito} onCerrar={() => setMensajeExito('')} />
-      <header className="mb-5">
-        <h2 className="text-xl font-bold text-texto">Usuarios y roles</h2>
-        <p className="mt-1 text-sm text-texto-suave">
-          Asigna roles, consulta perfiles y activa o desactiva cuentas del sistema.
-        </p>
+      <header className="mb-5 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="text-xl font-bold text-texto">Usuarios y roles</h2>
+          <p className="mt-1 text-sm text-texto-suave">
+            Asigna roles, consulta perfiles y activa o desactiva cuentas del sistema.
+          </p>
+        </div>
+        <Boton variante="primario" icono={UserPlus} onClick={abrirNuevoUsuario}>
+          Crear usuario
+        </Boton>
       </header>
 
       {error && <ErrorAlerta mensaje={error} className="mb-4" />}
@@ -239,32 +415,72 @@ function UsuariosRoles() {
         </div>
       )}
 
-      {!cargando && totalUsuarios === 0 && !busquedaNombre && (
+      {!cargando && totalUsuarios === 0 && !hayFiltrosActivos && (
         <EstadoVacio titulo="Sin usuarios para gestionar" mensaje="No se encontraron usuarios registrados." />
       )}
 
-      <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <label htmlFor="buscar-usuario-nombre" className="sr-only">
-            Buscar usuario por nombre
-          </label>
-          <div className="relative w-full sm:max-w-sm">
-            <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-texto-suave" />
-            <input
-              id="buscar-usuario-nombre"
-              type="search"
-              value={busquedaNombre}
-              onChange={(evento) => { setBusquedaNombre(evento.target.value); setPagina(1) }}
-              placeholder="Buscar usuario por nombre…"
-              className="w-full rounded-lg border border-borde bg-superficie py-2 pl-9 pr-3 text-sm text-texto placeholder:text-texto-suave focus-visible:outline-2 focus-visible:outline-acento-600"
-            />
+      <div className="mb-4 space-y-3 rounded-xl border border-borde bg-superficie p-3.5 sm:p-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-1">
+            <label htmlFor="buscar-usuario-nombre" className="text-sm font-semibold text-texto">
+              Buscar por nombre
+            </label>
+            <div className="relative">
+              <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-texto-suave" />
+              <input
+                id="buscar-usuario-nombre"
+                type="search"
+                value={busquedaNombre}
+                onChange={(evento) => { setBusquedaNombre(evento.target.value); setPagina(1) }}
+                placeholder="Buscar usuario por nombre…"
+                className="w-full rounded-lg border border-borde bg-white py-2 pl-9 pr-3 text-sm text-texto placeholder:text-texto-suave focus-visible:outline-2 focus-visible:outline-acento-600 dark:bg-superficie"
+              />
+            </div>
           </div>
+          <Campo
+            etiqueta="Rol"
+            nombre="filtroRol"
+            opciones={OPCIONES_FILTRO_ROL}
+            valor={filtroRol}
+            onCambio={(evento) => { setFiltroRol(evento.target.value); setPagina(1) }}
+          />
+          <Campo
+            etiqueta="Reputación"
+            nombre="filtroReputacion"
+            opciones={OPCIONES_FILTRO_REPUTACION}
+            valor={filtroReputacion}
+            onCambio={(evento) => { setFiltroReputacion(evento.target.value); setPagina(1) }}
+          />
+          <Campo
+            etiqueta="Tipo"
+            nombre="filtroTipo"
+            opciones={OPCIONES_FILTRO_TIPO}
+            valor={filtroTipo}
+            onCambio={(evento) => { setFiltroTipo(evento.target.value); setPagina(1) }}
+          />
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-borde/70 pt-2.5">
           <p className="text-xs text-texto-suave" aria-live="polite">
             {totalUsuarios} usuarios
           </p>
+          {hayFiltrosActivos && (
+            <Boton
+              variante="fantasma"
+              tipo="button"
+              tamanio="pequeno"
+              onClick={limpiarFiltros}
+            >
+              Limpiar filtros
+            </Boton>
+          )}
+        </div>
       </div>
 
-      {!cargando && totalUsuarios === 0 && busquedaNombre.trim() && (
-        <EstadoVacio titulo="No se encontraron usuarios" mensaje="Prueba con otro nombre. La búsqueda ignora mayúsculas y tildes." />
+      {!cargando && totalUsuarios === 0 && hayFiltrosActivos && (
+        <EstadoVacio
+          titulo="No se encontraron usuarios"
+          mensaje="Prueba ajustando los filtros o el nombre. La búsqueda ignora mayúsculas y tildes."
+        />
       )}
 
       {!cargando && usuariosFiltrados.length > 0 && (
@@ -284,12 +500,16 @@ function UsuariosRoles() {
                   <div className="shrink-0">{renderizarEstado(usuario)}</div>
                 </div>
 
-                <dl className="mt-4 grid grid-cols-2 gap-3 border-t border-borde pt-3">
+                <dl className="mt-4 grid grid-cols-2 gap-3 border-t border-borde pt-3 sm:grid-cols-3">
                   <div>
                     <dt className="text-xs font-semibold uppercase tracking-wide text-texto-suave">Tipo</dt>
                     <dd className="mt-1 text-sm text-texto">
                       {ETIQUETAS_TIPO[usuario.tipo] || usuario.tipo}
                     </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs font-semibold uppercase tracking-wide text-texto-suave">Reputación</dt>
+                    <dd className="mt-1">{renderizarReputacion(usuario)}</dd>
                   </div>
                   <div>
                     <dt className="text-xs font-semibold uppercase tracking-wide text-texto-suave">Rol actual</dt>
@@ -312,11 +532,12 @@ function UsuariosRoles() {
           <Tarjeta className="overflow-hidden">
             <table className="w-full table-fixed text-sm">
               <colgroup>
-                <col className="w-[20%]" />
-                <col className="w-[19%]" />
-                <col className="w-[14%]" />
                 <col className="w-[18%]" />
-                <col className="w-[12%]" />
+                <col className="w-[18%]" />
+                <col className="w-[11%]" />
+                <col className="w-[11%]" />
+                <col className="w-[15%]" />
+                <col className="w-[10%]" />
                 <col className="w-[17%]" />
               </colgroup>
               <thead>
@@ -324,6 +545,7 @@ function UsuariosRoles() {
                   <th scope="col" className="px-3 py-3 font-bold">Usuario</th>
                   <th scope="col" className="px-3 py-3 font-bold">Email</th>
                   <th scope="col" className="px-3 py-3 font-bold">Tipo</th>
+                  <th scope="col" className="px-3 py-3 font-bold">Reputación</th>
                   <th scope="col" className="px-3 py-3 font-bold">Rol actual</th>
                   <th scope="col" className="px-3 py-3 font-bold">Estado</th>
                   <th scope="col" className="px-3 py-3 font-bold">Acciones</th>
@@ -343,6 +565,9 @@ function UsuariosRoles() {
                       <td className="whitespace-normal break-words px-3 py-3 text-xs">{usuario.email}</td>
                       <td className="whitespace-normal px-3 py-3">
                         {ETIQUETAS_TIPO[usuario.tipo] || usuario.tipo}
+                      </td>
+                      <td className="px-3 py-3">
+                        {renderizarReputacion(usuario)}
                       </td>
                       <td className="px-3 py-3">
                         {renderizarRol(usuario, esCuentaPropia)}
@@ -386,8 +611,8 @@ function UsuariosRoles() {
                   </h3>
                   <p className="mt-1 break-all text-sm text-texto-suave">{perfilSeleccionado.email}</p>
                   <div className="mt-2 flex flex-wrap gap-2">
-                    <span className="rounded-full bg-marca-100 px-2.5 py-1 text-xs font-semibold text-marca-800 dark:bg-marca-500/15 dark:text-marca-300">
-                      {ETIQUETAS_ROL[perfilSeleccionado.rol] || perfilSeleccionado.rol}
+                    <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${obtenerPresentacionRol(perfilSeleccionado.rol).badge}`}>
+                      {obtenerPresentacionRol(perfilSeleccionado.rol).etiqueta}
                     </span>
                     {renderizarEstado(perfilSeleccionado)}
                   </div>
@@ -553,7 +778,100 @@ function UsuariosRoles() {
           </section>
         </div>
       )}
+
+      {abrirModalCrear && (
+        <ModalCrearUsuario
+          datosIniciales={borradorCreacion}
+          erroresIniciales={erroresCreacion}
+          onCerrar={() => {
+            setAbrirModalCrear(false)
+            setErroresCreacion({})
+          }}
+          onCreado={(payload) => {
+            setAbrirModalCrear(false)
+            setBorradorCreacion({ ...DATOS_INICIALES_REGISTRO, rol: 'gestor' })
+            setErroresCreacion({})
+            setMensajeExito(`Usuario ${payload.nombre} creado correctamente.`)
+            cargarUsuarios({})
+          }}
+          onSolicitarConfirmacionDominio={(payload, datosFormulario) => {
+            setBorradorCreacion(datosFormulario)
+            setErroresCreacion({})
+            setAbrirModalCrear(false)
+            setPendienteCreacion({ payload, datosFormulario })
+          }}
+        />
+      )}
+
+      {pendienteCreacion && (
+        <ModalConfirmacionCreacion
+          email={pendienteCreacion.payload.email}
+          rol={pendienteCreacion.payload.rol}
+          cargando={creandoPendiente}
+          onCancelar={() => {
+            setBorradorCreacion(pendienteCreacion.datosFormulario)
+            setPendienteCreacion(null)
+            setAbrirModalCrear(true)
+          }}
+          onConfirmar={confirmarCreacionDominioExterno}
+        />
+      )}
     </section>
+  )
+}
+
+function ModalConfirmacionCreacion({ email, rol, cargando, onCancelar, onConfirmar }) {
+  const { etiqueta: etiquetaRol } = obtenerPresentacionRol(rol)
+
+  let titulo, mensaje
+  if (rol === 'prestatario') {
+    titulo = 'Prestatario con dominio externo'
+    mensaje = (
+      <>
+        El correo <strong className="text-texto">{email}</strong> no pertenece al dominio{' '}
+        <strong>@{DOMINIO_INSTITUCIONAL}</strong>. Los prestatarios suelen registrarse solos con correo
+        institucional. ¿Confirmas crear este usuario como <strong>{etiquetaRol}</strong>?
+      </>
+    )
+  } else {
+    titulo = `${etiquetaRol} con correo institucional`
+    mensaje = (
+      <>
+        El correo <strong className="text-texto">{email}</strong> pertenece al dominio{' '}
+        <strong>@{DOMINIO_INSTITUCIONAL}</strong>. ¿Confirmas crear este usuario como{' '}
+        <strong>{etiquetaRol}</strong>?
+      </>
+    )
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4"
+      role="presentation"
+      onMouseDown={(evento) => {
+        if (evento.target === evento.currentTarget && !cargando) onCancelar()
+      }}
+    >
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="confirmar-creacion-titulo"
+        className="w-full max-w-md rounded-xl border border-amber-300 bg-superficie p-6 shadow-2xl dark:border-amber-700"
+      >
+        <h3 id="confirmar-creacion-titulo" className="text-lg font-bold text-amber-800 dark:text-amber-300">
+          {titulo}
+        </h3>
+        <p className="mt-2 text-sm text-texto-suave">{mensaje}</p>
+        <div className="mt-5 flex justify-end gap-2">
+          <Boton variante="secundario" tamanio="pequeno" deshabilitado={cargando} onClick={onCancelar}>
+            Cancelar
+          </Boton>
+          <Boton variante="primario" tamanio="pequeno" cargando={cargando} onClick={onConfirmar}>
+            Confirmar y crear
+          </Boton>
+        </div>
+      </section>
+    </div>
   )
 }
 

@@ -298,7 +298,7 @@ class MaterialRegistroSerializer(RechazarCamposNoPermitidosMixin, serializers.Mo
         max_digits=10,
         decimal_places=2,
         min_value=0,
-        required=False,
+        required=True,
         error_messages={"required": "El precio es obligatorio.", "min_value": "El precio no puede ser negativo."},
     )
     costo_reparacion = serializers.DecimalField(

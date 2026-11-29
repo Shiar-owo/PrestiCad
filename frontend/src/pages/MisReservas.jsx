@@ -1,6 +1,6 @@
-import { useContext, useEffect, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { CalendarCheck2, FileText, Plus, RefreshCw, ShieldAlert } from 'lucide-react'
+import { CalendarCheck2, FileText, Package, Plus, RefreshCw, Search, ShieldAlert } from 'lucide-react'
 
 import { api } from '../api/client'
 import BadgeEstado from '../components/ui/BadgeEstado'
@@ -10,6 +10,7 @@ import ExitoModal from '../components/ui/ExitoModal'
 import EstadoVacio from '../components/ui/EstadoVacio'
 import Skeleton from '../components/ui/Skeleton'
 import Tarjeta from '../components/ui/Tarjeta'
+import ControlesPaginacion from '../components/ui/ControlesPaginacion'
 import ResumenLimitesPrestatario from '../components/prestamos/ResumenLimitesPrestatario'
 import { ETIQUETAS_TIER, MAXIMO_ACTIVOS_POR_TIER } from '../constantes/catalogo'
 import SesionContext from '../contextos/SesionContext'
@@ -48,22 +49,19 @@ function CabeceraMisReservas({ tituloId = 'titulo-mis-reservas', children }) {
   )
 }
 
-function filtrarReservas(reservas, filtro) {
-  if (filtro === 'activas') return reservas.filter(esReservaActiva)
-  if (filtro === 'en_espera') return reservas.filter((r) => r.estado === 'en_espera')
-  if (filtro === 'reservada') return reservas.filter((r) => r.estado === 'reservada')
-  if (filtro === 'cerradas') return reservas.filter((r) => !esReservaActiva(r))
-  return reservas
-}
-
 export default function MisReservas() {
   useTituloPagina('Mis reservas')
   const { usuario, refrescarSesion } = useContext(SesionContext)
   const [reservas, setReservas] = useState([])
+  const [totalReservas, setTotalReservas] = useState(0)
+  const [reservasActivasServidor, setReservasActivasServidor] = useState(null)
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState('')
   const [filtro, setFiltro] = useState('todas')
+  const [nombreMaterial, setNombreMaterial] = useState('')
+  const [pagina, setPagina] = useState(1)
   const [intento, setIntento] = useState(0)
+  const primeraCarga = useRef(true)
 
   const [reservaACancelar, setReservaACancelar] = useState(null)
   const [cancelando, setCancelando] = useState(false)
@@ -80,6 +78,9 @@ export default function MisReservas() {
       })
       setExitoCancelacion(`La reserva de ${reservaACancelar.material?.nombre || 'material'} fue cancelada correctamente.`)
       setReservaACancelar(null)
+      if (reservas.length === 1 && pagina > 1) {
+        setPagina((actual) => Math.max(1, actual - 1))
+      }
       setIntento((actual) => actual + 1)
     } catch (err) {
       const datos = err?.datos
@@ -92,37 +93,57 @@ export default function MisReservas() {
 
   useEffect(() => {
     let activa = true
-    setCargando(true)
     setError('')
-    refrescarSesion().catch(() => {})
+    if (primeraCarga.current) setCargando(true)
 
-    api
-      .get('/reservas/mis-reservas/')
-      .then((datos) => {
-        if (!Array.isArray(datos)) {
-          throw new Error('Formato inesperado en mis reservas.')
-        }
-        if (activa) setReservas(datos)
-      })
-      .catch(() => {
-        if (activa) {
-          setError('No fue posible consultar tus reservas. Intenta nuevamente.')
-        }
-      })
-      .finally(() => {
-        if (activa) setCargando(false)
-      })
+    const parametros = new URLSearchParams({
+      page: String(pagina),
+      page_size: '12',
+      filtro,
+    })
+    if (nombreMaterial.trim()) parametros.set('nombre', nombreMaterial.trim())
+
+    const temporizador = window.setTimeout(() => {
+      api
+        .get(`/reservas/mis-reservas/?${parametros.toString()}`)
+        .then((datos) => {
+          if (!Array.isArray(datos?.results)) {
+            throw new Error('Formato inesperado en mis reservas.')
+          }
+          if (activa) {
+            setReservas(datos.results)
+            setTotalReservas(datos.count || 0)
+            setReservasActivasServidor(datos.reservas_activas ?? null)
+          }
+        })
+        .catch(() => {
+          if (activa) {
+            setError('No fue posible consultar tus reservas. Intenta nuevamente.')
+          }
+        })
+        .finally(() => {
+          if (activa) {
+            setCargando(false)
+            primeraCarga.current = false
+          }
+        })
+    }, nombreMaterial.trim() ? 250 : 0)
 
     return () => {
       activa = false
+      window.clearTimeout(temporizador)
     }
-  }, [intento, refrescarSesion])
+  }, [intento, filtro, nombreMaterial, pagina])
 
-  const activasCount = contarReservasActivas(reservas)
+  useEffect(() => {
+    refrescarSesion().catch(() => {})
+  }, [refrescarSesion])
+
+  const activasCount = reservasActivasServidor ?? usuario?.reservas_activas ?? contarReservasActivas(reservas)
   const limiteReservas = usuario?.maximo_reservas_activas
     ?? MAXIMO_ACTIVOS_POR_TIER[usuario?.reputacion_tier]
     ?? 3
-  const visibles = filtrarReservas(reservas, filtro)
+  const visibles = reservas
   const resumenLimites = (
     <ResumenLimitesPrestatario
       prestamosActivos={usuario?.prestamos_activos ?? 0}
@@ -204,6 +225,31 @@ export default function MisReservas() {
 
       {resumenLimites}
 
+      <div className="grid gap-4 rounded-2xl border border-borde bg-superficie p-4 shadow-sm sm:grid-cols-[minmax(0,1fr)_15rem] sm:items-end sm:p-5">
+        <div>
+          <label htmlFor="buscar-material-mis-reservas" className="block text-sm font-semibold text-texto">
+            Buscar por nombre del material
+          </label>
+          <div className="relative mt-1.5">
+            <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-2.5 size-4 text-texto-suave" />
+            <input
+              id="buscar-material-mis-reservas"
+              type="search"
+              value={nombreMaterial}
+              onChange={(evento) => {
+                setNombreMaterial(evento.target.value)
+                setPagina(1)
+              }}
+              placeholder="Escribe el nombre del material…"
+              className="w-full rounded-lg border border-borde bg-white py-2 pl-9 pr-3 text-sm text-texto shadow-xs focus:border-acento-500 focus:outline-none focus:ring-2 focus:ring-acento-500/20 dark:bg-superficie"
+            />
+          </div>
+        </div>
+        <p className="text-xs text-texto-suave sm:text-right">
+          {totalReservas} {totalReservas === 1 ? 'reserva encontrada' : 'reservas encontradas'}
+        </p>
+      </div>
+
       <div className="inline-flex flex-wrap gap-1.5 rounded-xl bg-superficie-alta p-1.5" role="tablist" aria-label="Filtrar reservas por estado">
         {FILTROS.map((opcion) => {
           const activo = filtro === opcion.id
@@ -213,7 +259,10 @@ export default function MisReservas() {
               type="button"
               role="tab"
               aria-selected={activo}
-              onClick={() => setFiltro(opcion.id)}
+              onClick={() => {
+                setFiltro(opcion.id)
+                setPagina(1)
+              }}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                 activo
                   ? 'bg-marca-700 text-white dark:bg-marca-600'
@@ -229,14 +278,14 @@ export default function MisReservas() {
       {visibles.length === 0 ? (
         <EstadoVacio
           titulo={
-            reservas.length === 0
+            totalReservas === 0 && !nombreMaterial.trim() && filtro === 'todas'
               ? 'Aún no tienes reservas ni solicitudes pendientes de revisión'
-              : 'Sin reservas para este filtro'
+              : 'Sin reservas para esta búsqueda'
           }
           mensaje={
-            reservas.length === 0
+            totalReservas === 0 && !nombreMaterial.trim() && filtro === 'todas'
               ? 'Puedes elegir el rango de fecha y hora para reservar un material disponible desde el catálogo.'
-              : 'Prueba seleccionando otro filtro de estado.'
+              : 'Prueba con otro nombre de material o cambia el filtro de estado.'
           }
         />
       ) : (
@@ -252,22 +301,39 @@ export default function MisReservas() {
               <li key={reserva.id}>
                 <Tarjeta className="p-5 shadow-sm transition-shadow hover:shadow-md sm:p-6">
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-base font-bold text-texto">
-                          {material.nombre || 'Material'}
-                        </h3>
-                        {reserva.es_excepcion && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
-                            <ShieldAlert aria-hidden="true" className="size-3.5" />
-                            Excepción académica
-                          </span>
-                        )}
+                    <div className="flex min-w-0 items-start gap-3">
+                      {material.foto ? (
+                        <img
+                          src={material.foto}
+                          alt={`Foto del material ${material.nombre || ''}`}
+                          loading="lazy"
+                          className="size-16 shrink-0 rounded-xl border border-borde object-cover sm:size-20"
+                        />
+                      ) : (
+                        <div
+                          aria-hidden="true"
+                          className="flex size-16 shrink-0 items-center justify-center rounded-xl border border-borde bg-superficie-alta text-texto-suave sm:size-20"
+                        >
+                          <Package className="size-7" />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-base font-bold text-texto">
+                            {material.nombre || 'Material'}
+                          </h3>
+                          {reserva.es_excepcion && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+                              <ShieldAlert aria-hidden="true" className="size-3.5" />
+                              Excepción académica
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-xs text-texto-suave">
+                          Código de Material: <span className="font-semibold">{material.codigo_material}</span>
+                          {tierLegible && <> · Tier mínimo: {tierLegible}</>}
+                        </p>
                       </div>
-                      <p className="mt-1 text-xs text-texto-suave">
-                        Código de Material: <span className="font-semibold">{material.codigo_material}</span>
-                        {tierLegible && <> · Tier mínimo: {tierLegible}</>}
-                      </p>
                     </div>
 
                     <BadgeEstado
@@ -427,6 +493,14 @@ export default function MisReservas() {
           })}
         </ul>
       )}
+
+      <ControlesPaginacion
+        pagina={pagina}
+        total={totalReservas}
+        tamano={12}
+        onCambiar={setPagina}
+        cargando={cargando}
+      />
 
       {reservaACancelar && (
         <div

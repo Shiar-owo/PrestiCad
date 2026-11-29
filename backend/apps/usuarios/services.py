@@ -140,7 +140,7 @@ def cambiar_estado_usuario(usuario_id, nuevo_estado):
 
 
 def registrar_usuario(*, nombre, apellido, email, dni, telefono="", tipo, facultad,
-                      departamento_carrera="", password):
+                      departamento_carrera="", password, rol=None):
     """Crea usuario y credencial en una transacción, con contraseña hasheada."""
     email = email.strip().lower()
     dni = dni.strip()
@@ -158,16 +158,19 @@ def registrar_usuario(*, nombre, apellido, email, dni, telefono="", tipo, facult
 
     try:
         with transaction.atomic():
-            usuario = Usuario.objects.create(
-                email=email,
-                nombre=nombre,
-                apellido=apellido,
-                dni=dni,
-                telefono=telefono,
-                tipo=tipo,
-                facultad=facultad,
-                departamento_carrera=departamento_carrera,
-            )
+            kwargs_usuario = {
+                "email": email,
+                "nombre": nombre,
+                "apellido": apellido,
+                "dni": dni,
+                "telefono": telefono,
+                "tipo": tipo,
+                "facultad": facultad,
+                "departamento_carrera": departamento_carrera,
+            }
+            if rol is not None:
+                kwargs_usuario["rol"] = Rol.objects.get_or_create(nombre=rol)[0]
+            usuario = Usuario.objects.create(**kwargs_usuario)
             Credencial.objects.create(
                 usuario=usuario,
                 email=email,
@@ -276,12 +279,11 @@ def actualizar_perfil(
 
     if telefono is not None:
         telefono_limpio = telefono.strip()
-        if telefono_limpio:
-            try:
-                telefono_limpio = validar_y_normalizar_telefono(telefono_limpio, default_region="PE", obligatorio=False)
-            except Exception as exc:
-                mensaje = exc.detail[0] if hasattr(exc, "detail") and isinstance(exc.detail, list) else str(exc)
-                raise UsuariosError("telefono", str(mensaje))
+        try:
+            telefono_limpio = validar_y_normalizar_telefono(telefono_limpio, default_region="PE", obligatorio=True)
+        except Exception as exc:
+            mensaje = exc.detail[0] if hasattr(exc, "detail") and isinstance(exc.detail, list) else str(exc)
+            raise UsuariosError("telefono", str(mensaje))
         usuario.telefono = telefono_limpio
         campos_actualizados.append("telefono")
 

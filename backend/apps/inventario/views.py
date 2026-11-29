@@ -163,11 +163,13 @@ class MaterialSearchView(ListAPIView):
         q = params.get("q")
         categoria = params.get("categoria") or params.get("tipo")
         estado = params.get("estado")
+        tier_minimo = params.get("tier_minimo") or params.get("tier_minimo_requerido")
 
         return services.buscar_materiales(
             q=q,
             categoria=categoria,
             estado=estado,
+            tier_minimo=tier_minimo,
         )
 
 
@@ -178,7 +180,12 @@ class MaterialInventarioPaginadoView(ListAPIView):
     pagination_class = PaginacionEstandar
 
     def get_queryset(self):
-        queryset = services.buscar_materiales(q=self.request.query_params.get("q"))
+        params = self.request.query_params
+        queryset = services.buscar_materiales(
+            q=params.get("q"),
+            tipo=params.get("tipo") or params.get("categoria"),
+            tier_minimo=params.get("tier_minimo") or params.get("tier_minimo_requerido"),
+        )
         return queryset.order_by("nombre", "id")
 
 

@@ -846,7 +846,7 @@ def consultar_mis_reservas(usuario_id):
     )
 
 
-def consultar_cola_material(material_id):
+def consultar_cola_material(material_id, *, paginar=False, incluir_cola_normal=True):
     """Devuelve el estado consolidado de la cola de un material (en espera, confirmadas y disponibles)."""
     try:
         material = Material.objects.prefetch_related("instancias").get(pk=material_id)
@@ -857,18 +857,20 @@ def consultar_cola_material(material_id):
             status_code=404,
         ) from error
 
-    en_espera_normales = list(
-        _anotar_orden_cola(
-            Reserva.objects.select_related("usuario", "material", "instancia")
-            .filter(material_id=material.id, estado="en_espera")
-            .filter(Q(es_excepcion=False) | Q(excepcion_aprobada=True))
+    en_espera_normales = []
+    if incluir_cola_normal:
+        en_espera_normales = list(
+            _anotar_orden_cola(
+                Reserva.objects.select_related("usuario", "material", "instancia")
+                .filter(material_id=material.id, estado="en_espera")
+                .filter(Q(es_excepcion=False) | Q(excepcion_aprobada=True))
+            )
         )
-    )
-    for indice, solicitud in enumerate(en_espera_normales, start=1):
-        solicitud.posicion_cola = indice
+        for indice, solicitud in enumerate(en_espera_normales, start=1):
+            solicitud.posicion_cola = indice
 
-    en_espera_excepciones = list(
-        Reserva.objects.select_related("usuario", "material", "instancia")
+    en_espera_excepciones = (
+        Reserva.objects.select_related("usuario", "material", "instancia", "garantia")
         .filter(
             material_id=material.id,
             estado="en_espera",
@@ -877,12 +879,14 @@ def consultar_cola_material(material_id):
         )
         .order_by("fecha_solicitud", "id")
     )
-    for solicitud in en_espera_excepciones:
-        solicitud.posicion_cola = None
+    if not paginar:
+        en_espera_excepciones = list(en_espera_excepciones)
+        for solicitud in en_espera_excepciones:
+            solicitud.posicion_cola = None
 
-    reservas_confirmadas = list(
-        _queryset_reservas_confirmadas_vigentes().filter(material_id=material.id)
-    )
+    reservas_confirmadas = _queryset_reservas_confirmadas_vigentes().filter(material_id=material.id)
+    if not paginar:
+        reservas_confirmadas = list(reservas_confirmadas)
     instancias_disponibles = list(
         InstanciaMaterial.objects.filter(material_id=material.id, estado="disponible")
         .order_by("codigo_ejemplar")
@@ -890,7 +894,9 @@ def consultar_cola_material(material_id):
 
     return {
         "material": material,
-        "en_espera": en_espera_normales + en_espera_excepciones,
+        "en_espera": (
+            [] if paginar else en_espera_normales + en_espera_excepciones
+        ),
         "en_espera_normales": en_espera_normales,
         "en_espera_excepciones": en_espera_excepciones,
         "reservas_confirmadas": reservas_confirmadas,
@@ -898,20 +904,22 @@ def consultar_cola_material(material_id):
     }
 
 
-def consultar_cola_general():
+def consultar_cola_general(*, paginar=False, incluir_cola_normal=True):
     """Devuelve el estado consolidado de todas las reservas (en espera y confirmadas) de todos los materiales."""
-    en_espera_normales = list(
-        _anotar_orden_cola(
-            Reserva.objects.select_related("usuario", "material", "instancia")
-            .filter(estado="en_espera")
-            .filter(Q(es_excepcion=False) | Q(excepcion_aprobada=True))
+    en_espera_normales = []
+    if incluir_cola_normal:
+        en_espera_normales = list(
+            _anotar_orden_cola(
+                Reserva.objects.select_related("usuario", "material", "instancia")
+                .filter(estado="en_espera")
+                .filter(Q(es_excepcion=False) | Q(excepcion_aprobada=True))
+            )
         )
-    )
-    for indice, solicitud in enumerate(en_espera_normales, start=1):
-        solicitud.posicion_cola = indice
+        for indice, solicitud in enumerate(en_espera_normales, start=1):
+            solicitud.posicion_cola = indice
 
-    en_espera_excepciones = list(
-        Reserva.objects.select_related("usuario", "material", "instancia")
+    en_espera_excepciones = (
+        Reserva.objects.select_related("usuario", "material", "instancia", "garantia")
         .filter(
             estado="en_espera",
             es_excepcion=True,
@@ -919,14 +927,20 @@ def consultar_cola_general():
         )
         .order_by("fecha_solicitud", "id")
     )
-    for solicitud in en_espera_excepciones:
-        solicitud.posicion_cola = None
+    if not paginar:
+        en_espera_excepciones = list(en_espera_excepciones)
+        for solicitud in en_espera_excepciones:
+            solicitud.posicion_cola = None
 
-    reservas_confirmadas = list(_queryset_reservas_confirmadas_vigentes())
+    reservas_confirmadas = _queryset_reservas_confirmadas_vigentes()
+    if not paginar:
+        reservas_confirmadas = list(reservas_confirmadas)
 
     return {
         "material": None,
-        "en_espera": en_espera_normales + en_espera_excepciones,
+        "en_espera": (
+            [] if paginar else en_espera_normales + en_espera_excepciones
+        ),
         "en_espera_normales": en_espera_normales,
         "en_espera_excepciones": en_espera_excepciones,
         "reservas_confirmadas": reservas_confirmadas,

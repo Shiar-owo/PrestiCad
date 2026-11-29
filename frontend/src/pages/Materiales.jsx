@@ -8,6 +8,8 @@ import {
   ETIQUETAS_ESTADO,
   ETIQUETAS_TIER,
   ETIQUETAS_TIPO,
+  OPCIONES_FILTRO_TIER,
+  OPCIONES_FILTRO_TIPO,
 } from '../constantes/catalogo'
 import MaterialForm from '../components/MaterialForm'
 import FichaTecnicaModal from '../components/FichaTecnicaModal'
@@ -15,6 +17,7 @@ import ConfirmacionDobleEliminacion from '../components/ConfirmacionDobleElimina
 import CalendarioDisponibilidad from '../components/reservas/CalendarioDisponibilidad'
 import ExitoModal from '../components/ui/ExitoModal'
 import Boton from '../components/ui/Boton'
+import Campo from '../components/ui/Campo'
 import Tarjeta from '../components/ui/Tarjeta'
 import Skeleton from '../components/ui/Skeleton'
 import ErrorAlerta from '../components/ui/ErrorAlerta'
@@ -41,6 +44,27 @@ function DatoResumen({ etiqueta, valor }) {
   )
 }
 
+export function tieneFiltrosInventarioActivos({
+  busquedaNombre = '',
+  filtroTipo = '',
+  filtroTier = '',
+} = {}) {
+  return Boolean(busquedaNombre.trim() || filtroTipo || filtroTier)
+}
+
+export function construirParametrosInventario({
+  pagina = 1,
+  busquedaNombre = '',
+  filtroTipo = '',
+  filtroTier = '',
+} = {}) {
+  const params = new URLSearchParams({ page: String(pagina), page_size: '25' })
+  if (busquedaNombre.trim()) params.set('q', busquedaNombre.trim())
+  if (filtroTipo) params.set('tipo', filtroTipo)
+  if (filtroTier) params.set('tier_minimo', filtroTier)
+  return params
+}
+
 function Materiales() {
   useTituloPagina('Inventario')
   const navigate = useNavigate()
@@ -57,20 +81,34 @@ function Materiales() {
   const [registroAEliminar, setRegistroAEliminar] = useState(null)
   const [mensajePopupExito, setMensajePopupExito] = useState('')
   const [busquedaNombre, setBusquedaNombre] = useState('')
+  const [filtroTipo, setFiltroTipo] = useState('')
+  const [filtroTier, setFiltroTier] = useState('')
   const solicitudRef = useRef(0)
 
   useEffect(() => {
-    const temporizador = setTimeout(() => cargarMateriales(pagina, busquedaNombre), busquedaNombre ? 300 : 0)
+    const temporizador = setTimeout(
+      () => cargarMateriales({ pagina, busquedaNombre, filtroTipo, filtroTier }),
+      busquedaNombre ? 300 : 0,
+    )
     return () => clearTimeout(temporizador)
-  }, [pagina, busquedaNombre])
+  }, [pagina, busquedaNombre, filtroTipo, filtroTier])
 
-  async function cargarMateriales(paginaSolicitada = pagina, q = busquedaNombre) {
+  async function cargarMateriales({
+    pagina: paginaSolicitada = pagina,
+    busquedaNombre: q = busquedaNombre,
+    filtroTipo: tipo = filtroTipo,
+    filtroTier: tier = filtroTier,
+  } = {}) {
     const idSolicitud = ++solicitudRef.current
     setCargando(true)
     setError('')
     try {
-      const params = new URLSearchParams({ page: String(paginaSolicitada), page_size: '25' })
-      if (q.trim()) params.set('q', q.trim())
+      const params = construirParametrosInventario({
+        pagina: paginaSolicitada,
+        busquedaNombre: q,
+        filtroTipo: tipo,
+        filtroTier: tier,
+      })
       const datos = await api.get(`/materiales/gestion/?${params}`)
       if (idSolicitud !== solicitudRef.current) return
       setMateriales(Array.isArray(datos.results) ? datos.results : [])
@@ -108,7 +146,7 @@ function Materiales() {
     if (pagina !== 1) {
       setPagina(1)
     } else {
-      await cargarMateriales(1, busquedaNombre)
+      await cargarMateriales({ pagina: 1, busquedaNombre, filtroTipo, filtroTier })
     }
   }
 
@@ -268,22 +306,57 @@ function Materiales() {
       )}
 
       {!mostrarFormulario && (
-        <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <label htmlFor="buscar-material-inventario" className="sr-only">
-            Buscar material por nombre
-          </label>
-          <div className="relative w-full sm:max-w-sm">
-            <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-texto-suave" />
-            <input
-              id="buscar-material-inventario"
-              type="search"
-              value={busquedaNombre}
-              onChange={(evento) => { setBusquedaNombre(evento.target.value); setPagina(1) }}
-              placeholder="Buscar material por nombre…"
-              className="w-full rounded-lg border border-borde bg-superficie py-2 pl-9 pr-3 text-sm text-texto placeholder:text-texto-suave focus-visible:outline-2 focus-visible:outline-acento-600"
+        <div className="mb-4 space-y-3 rounded-xl border border-borde bg-superficie p-3.5 sm:p-4">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid gap-1">
+              <label htmlFor="buscar-material-inventario" className="text-sm font-semibold text-texto">
+                Buscar por nombre
+              </label>
+              <div className="relative">
+                <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-texto-suave" />
+                <input
+                  id="buscar-material-inventario"
+                  type="search"
+                  value={busquedaNombre}
+                  onChange={(evento) => { setBusquedaNombre(evento.target.value); setPagina(1) }}
+                  placeholder="Buscar material por nombre…"
+                  className="w-full rounded-lg border border-borde bg-white py-2 pl-9 pr-3 text-sm text-texto placeholder:text-texto-suave focus-visible:outline-2 focus-visible:outline-acento-600 dark:bg-superficie"
+                />
+              </div>
+            </div>
+            <Campo
+              etiqueta="Tipo"
+              nombre="filtroTipo"
+              opciones={OPCIONES_FILTRO_TIPO}
+              valor={filtroTipo}
+              onCambio={(evento) => { setFiltroTipo(evento.target.value); setPagina(1) }}
+            />
+            <Campo
+              etiqueta="Tier mínimo"
+              nombre="filtroTier"
+              opciones={OPCIONES_FILTRO_TIER}
+              valor={filtroTier}
+              onCambio={(evento) => { setFiltroTier(evento.target.value); setPagina(1) }}
             />
           </div>
-          <p className="text-xs text-texto-suave" aria-live="polite">{totalMateriales} materiales</p>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-borde/70 pt-2.5">
+            <p className="text-xs text-texto-suave" aria-live="polite">{totalMateriales} materiales</p>
+            {tieneFiltrosInventarioActivos({ busquedaNombre, filtroTipo, filtroTier }) && (
+              <Boton
+                variante="fantasma"
+                tipo="button"
+                tamanio="pequeno"
+                onClick={() => {
+                  setBusquedaNombre('')
+                  setFiltroTipo('')
+                  setFiltroTier('')
+                  setPagina(1)
+                }}
+              >
+                Limpiar filtros
+              </Boton>
+            )}
+          </div>
         </div>
       )}
 
@@ -304,12 +377,12 @@ function Materiales() {
         </div>
       )}
 
-      {!cargando && !mostrarFormulario && totalMateriales === 0 && !busquedaNombre && (
+      {!cargando && !mostrarFormulario && totalMateriales === 0 && !tieneFiltrosInventarioActivos({ busquedaNombre, filtroTipo, filtroTier }) && (
         <EstadoVacio titulo="Aún no hay materiales registrados" mensaje="Registra el primer material del inventario." />
       )}
 
-      {!cargando && !mostrarFormulario && totalMateriales === 0 && busquedaNombre && (
-        <EstadoVacio titulo="No se encontraron materiales" mensaje="Prueba con otro nombre. La búsqueda ignora mayúsculas y tildes." />
+      {!cargando && !mostrarFormulario && totalMateriales === 0 && tieneFiltrosInventarioActivos({ busquedaNombre, filtroTipo, filtroTier }) && (
+        <EstadoVacio titulo="No se encontraron materiales" mensaje="Prueba ajustando los filtros o el nombre. La búsqueda ignora mayúsculas y tildes." />
       )}
 
       {!cargando && !mostrarFormulario && materialesFiltrados.length > 0 && (

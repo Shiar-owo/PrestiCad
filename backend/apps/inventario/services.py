@@ -24,6 +24,7 @@ from apps.inventario.constants import (
     RANGOS_PRECIO_PUNTOS_REPUTACION,
     TIEMPO_MAXIMO_DEFAULT_POR_TIER,
     UMBRAL_PRECIO_ALTO_VALOR,
+    UMBRAL_PRECIO_TIER_RESTRINGIDO,
 )
 from apps.inventario.models import InstanciaMaterial, Material
 from apps.inventario.validators import validar_foto
@@ -127,6 +128,27 @@ def calcular_puntos_sugeridos_por_precio(precio):
     if rango is None:
         return None
     return {campo: rango[campo] for campo in CAMPOS_PUNTOS_REPUTACION}
+
+
+def tier_minimo_sugerido_por_precio(precio):
+    """Sugiere el Tier mínimo según el precio del material.
+
+    Hasta S/ 50 se sugiere Restringido; entre S/ 50.01 y S/ 200, Estándar;
+    por encima de S/ 200, Avanzado. Devuelve None si el precio no es válido.
+    """
+    if precio is None or precio == "" or isinstance(precio, bool):
+        return None
+    try:
+        valor = Decimal(str(precio))
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+    if not valor.is_finite() or valor < 0:
+        return None
+    if valor > Decimal(str(UMBRAL_PRECIO_ALTO_VALOR)):
+        return "avanzado"
+    if valor <= UMBRAL_PRECIO_TIER_RESTRINGIDO:
+        return "restringido"
+    return "estandar"
 
 
 def obtener_tiempo_maximo_por_defecto_tier(tier):
@@ -297,6 +319,16 @@ def registrar_material(
     Eleva `InventarioError` si el código ya está registrado o `ValidationError`
     si la foto no cumple las restricciones.
     """
+    if precio is None or (isinstance(precio, str) and not precio.strip()):
+        raise InventarioError("precio", "El precio es obligatorio.")
+
+    try:
+        precio = Decimal(str(precio))
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise InventarioError("precio", "El precio no es válido.") from exc
+    if not precio.is_finite() or precio < 0:
+        raise InventarioError("precio", "El precio no puede ser negativo.")
+
     codigo = normalizar_codigo(codigo_material)
     try:
         _verificar_codigo_disponible(codigo)
@@ -441,13 +473,13 @@ def registrar_material(
         "costo_reparacion": costo_reparacion,
         "costo_reposicion": costo_reposicion,
     }
+    precio_efectivo = precio
     if precio is not None and reputacion["costo_reposicion"] is None:
-        reputacion["costo_reposicion"] = precio
+        reputacion["costo_reposicion"] = precio_efectivo
     # Los parámetros no informados quedan con el valor por defecto configurable
     # (criterio 3): lo que sí llega, gana.
-    precio_efectivo = 0 if precio is None else precio
     es_alto_valor = (
-        precio_efectivo > UMBRAL_PRECIO_ALTO_VALOR
+        precio_efectivo > Decimal(str(UMBRAL_PRECIO_ALTO_VALOR))
         if precio is not None
         else bool(es_alto_valor)
     )
@@ -455,14 +487,26 @@ def registrar_material(
     campos["es_alto_valor"] = es_alto_valor
     todos_defaults = parametros_reputacion_por_defecto()
     forzar_avanzado = precio is not None and es_alto_valor
+    tier_sugerido = (
+        tier_minimo_sugerido_por_precio(precio_efectivo) if precio is not None else None
+    )
     if all(isinstance(v, dict) for v in todos_defaults.values()):
-        tier = "avanzado" if forzar_avanzado else (reputacion["tier_minimo_requerido"] or "estandar")
+        tier = (
+            "avanzado"
+            if forzar_avanzado
+            else (reputacion["tier_minimo_requerido"] or tier_sugerido or "estandar")
+        )
         defaults = dict(todos_defaults[tier])
         defaults["tier_minimo_requerido"] = tier
     else:
         defaults = dict(todos_defaults)
         if forzar_avanzado:
-            defaults["tier_minimo_requerido"] = "avanzado"
+            tier = "avanzado"
+        elif reputacion["tier_minimo_requerido"]:
+            tier = reputacion["tier_minimo_requerido"]
+        else:
+            tier = tier_sugerido or defaults.get("tier_minimo_requerido") or "estandar"
+        defaults["tier_minimo_requerido"] = tier
     if precio is not None:
         sugeridos_precio = calcular_puntos_sugeridos_por_precio(precio_efectivo)
         if sugeridos_precio:
@@ -539,14 +583,17 @@ def actualizar_material(material_id, **campos):
 
     precio_cambiado = False
     if "precio" in campos:
-        precio_nuevo = campos["precio"]
-        precio_cambiado = Decimal(str(precio_nuevo)) != Decimal(str(material.precio))
-        es_alto_valor = precio_nuevo > UMBRAL_PRECIO_ALTO_VALOR
+        precio_nuevo = Decimal(str(campos["precio"]))
+        precio_cambiado = precio_nuevo != Decimal(str(material.precio))
+        es_alto_valor = precio_nuevo > Decimal(str(UMBRAL_PRECIO_ALTO_VALOR))
+        campos["precio"] = precio_nuevo
         campos["es_alto_valor"] = es_alto_valor
         if es_alto_valor:
             campos["tier_minimo_requerido"] = "avanzado"
-        elif material.es_alto_valor and "tier_minimo_requerido" not in campos:
-            campos["tier_minimo_requerido"] = "estandar"
+        elif "tier_minimo_requerido" not in campos:
+            campos["tier_minimo_requerido"] = (
+                tier_minimo_sugerido_por_precio(precio_nuevo) or "estandar"
+            )
         if precio_cambiado:
             sugeridos_precio = calcular_puntos_sugeridos_por_precio(precio_nuevo)
             if sugeridos_precio:

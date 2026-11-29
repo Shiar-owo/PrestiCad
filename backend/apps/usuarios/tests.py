@@ -1307,6 +1307,7 @@ class ListaUsuariosAdminResumenTestCase(APITestCase):
         from apps.prestamos.models import Prestamo
 
         material = registrar_material(
+            precio="50.01",
             nombre="Multímetro Lista",
             codigo_material="USR-LISTA-01",
             tipo="equipo",

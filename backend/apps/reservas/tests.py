@@ -154,6 +154,7 @@ def crear_material(**cambios):
         "tier_minimo_requerido": "estandar",
     }
     datos.update(cambios)
+    datos.setdefault("precio", "50.01")
     return registrar_material(**datos)
 
 

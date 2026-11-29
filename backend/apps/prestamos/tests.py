@@ -338,6 +338,7 @@ def crear_material(**cambios):
     if "tiempo_maximo_prestamo" not in cambios and "tier_minimo_requerido" not in cambios:
         datos["tiempo_maximo_prestamo"] = 4320
     datos.update(cambios)
+    datos.setdefault("precio", "50.01")
     material = registrar_material(**datos)
     if estado:
         material.estado = estado

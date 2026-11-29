@@ -8,6 +8,7 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.compartido.pagination import PaginacionEstandar
 from apps.prestamos.constants import ESTADOS_PRESTAMO
 from apps.prestamos.consultar_serializers import (
     PrestamoDevolucionDetalleSerializer,
@@ -123,7 +124,31 @@ class MisPrestamosView(APIView):
 
     def get(self, request):
         prestamos = consultar_prestamos_usuario(request.usuario_autenticado.id)
-        return Response(PrestamoConsultaSerializer(prestamos, many=True).data)
+        prestamos_activos = prestamos.filter(estado_consulta__in=("activo", "vencido")).count()
+        nombre = request.query_params.get("nombre", "").strip()
+        estado = request.query_params.get("estado", "").strip()
+        if nombre:
+            prestamos = prestamos.filter(material__nombre__icontains=nombre)
+        if estado and estado != "todos":
+            estados_validos = {valor for valor, _ in ESTADOS_PRESTAMO}
+            if estado in estados_validos:
+                prestamos = prestamos.filter(estado_consulta=estado)
+            else:
+                prestamos = prestamos.none()
+
+        usa_paginacion = any(
+            parametro in request.query_params
+            for parametro in ("page", "page_size", "nombre", "estado")
+        )
+        if not usa_paginacion:
+            return Response(PrestamoConsultaSerializer(prestamos, many=True).data)
+
+        paginador = PaginacionEstandar()
+        pagina = paginador.paginate_queryset(prestamos, request, view=self)
+        datos = PrestamoConsultaSerializer(pagina, many=True).data
+        respuesta = paginador.get_paginated_response(datos)
+        respuesta.data["prestamos_activos"] = prestamos_activos
+        return respuesta
 
 
 class HistorialPrestamosPagination(PageNumberPagination):

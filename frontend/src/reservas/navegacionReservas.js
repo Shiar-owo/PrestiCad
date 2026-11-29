@@ -20,8 +20,7 @@ export const OPCIONES_GESTION_RESERVAS = [
   {
     id: 'historial-reservas',
     etiqueta: 'Historial de reservas',
-    a: null,
-    descripcion: 'Próximamente: cambios de estado, cancelaciones y reservas completadas.',
-    proxima: true,
+    a: '/panel/cola-reservas/historial',
+    descripcion: 'Consulta cambios de estado, cancelaciones, vencimientos y reservas completadas.',
   },
 ]

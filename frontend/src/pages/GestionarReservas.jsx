@@ -43,16 +43,9 @@ export function SeccionGestionReservasLayout() {
             <nav aria-label="Opciones de Reservas" className="flex flex-wrap gap-1.5 rounded-xl bg-fondo p-1.5">
               {OPCIONES_GESTION_RESERVAS.map(({ id, etiqueta, a }) => {
                 const Icono = ICONOS[id] || Clock3
-                return a ? (
-                  <NavLink key={id} to={a} className={clasePestana}>
-                    <Icono aria-hidden="true" className="size-4" /><span>{etiqueta}</span>
-                  </NavLink>
-                ) : (
-                  <span key={id} aria-disabled="true" title="Próximamente" className={`${clasePestana({ isActive: false })} cursor-not-allowed opacity-60`}>
-                    <Icono aria-hidden="true" className="size-4" /><span>{etiqueta}</span>
-                    <span className="rounded bg-superficie-alta px-1.5 py-0.5 text-[10px] uppercase tracking-wide">Próximamente</span>
-                  </span>
-                )
+                return <NavLink key={id} to={a} className={clasePestana}>
+                  <Icono aria-hidden="true" className="size-4" /><span>{etiqueta}</span>
+                </NavLink>
               })}
             </nav>
           )}
@@ -76,15 +69,15 @@ export default function GestionarReservas() {
         <p className="mt-1 max-w-2xl text-sm text-texto-suave">Selecciona el módulo de reservas con el que deseas trabajar.</p>
       </header>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {OPCIONES_GESTION_RESERVAS.map(({ id, etiqueta, a, descripcion, proxima }) => {
+        {OPCIONES_GESTION_RESERVAS.map(({ id, etiqueta, a, descripcion }) => {
           const Icono = ICONOS[id] || Clock3
           const contenido = (
             <>
               <span className="flex items-start gap-3">
                 <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-marca-600/15 text-marca-700 dark:bg-marca-500/15 dark:text-marca-300"><Icono aria-hidden="true" className="size-5" /></span>
-                <span className="block"><span className="block text-sm font-semibold text-texto">{etiqueta}{proxima && <span className="ml-2 rounded-full border border-borde bg-superficie-alta px-2 py-1 text-[10px] uppercase tracking-wide text-texto-suave">Próximamente</span>}</span><span className="mt-1 block text-xs text-texto-suave">{descripcion}</span></span>
+                <span className="block"><span className="block text-sm font-semibold text-texto">{etiqueta}</span><span className="mt-1 block text-xs text-texto-suave">{descripcion}</span></span>
               </span>
-              {!proxima && <ArrowUpRight aria-hidden="true" className="mt-0.5 size-4 text-texto-suave transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />}
+              <ArrowUpRight aria-hidden="true" className="mt-0.5 size-4 text-texto-suave transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
             </>
           )
           const clases = 'group flex min-h-32 items-start justify-between gap-4 rounded-2xl border border-borde bg-superficie p-5 shadow-sm transition duration-200'

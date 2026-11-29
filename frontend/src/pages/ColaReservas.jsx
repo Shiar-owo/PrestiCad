@@ -31,6 +31,7 @@ import {
   textoEstadoReserva,
 } from '../reservas/estadoReserva'
 import { filtrarReservasPorPrestatario } from '../reservas/filtrosReserva'
+import { normalizarTextoBusqueda } from '../reservas/busquedaTexto'
 import CalendarioDisponibilidad from '../components/reservas/CalendarioDisponibilidad'
 import { formatearDuracionMinutos } from '../constantes/checklistPrestamo'
 
@@ -171,12 +172,12 @@ export default function ColaReservas({ modo = 'todas' }) {
   }, [materialIdSeleccionado, recarga, paginaExcepciones, paginaConfirmadas, busquedaDni, busquedaNombre])
 
   const materialesFiltrados = useMemo(() => {
-    const termino = busquedaMaterial.trim().toLowerCase()
+    const termino = normalizarTextoBusqueda(busquedaMaterial)
     if (!termino) return materiales
     return materiales.filter(
       (m) =>
-        m.nombre?.toLowerCase().includes(termino) ||
-        m.codigo_material?.toLowerCase().includes(termino),
+        normalizarTextoBusqueda(m.nombre).includes(termino) ||
+        normalizarTextoBusqueda(m.codigo_material).includes(termino),
     )
   }, [materiales, busquedaMaterial])
 

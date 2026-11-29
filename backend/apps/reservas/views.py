@@ -1,3 +1,5 @@
+import unicodedata
+
 from django.core.paginator import Paginator
 from django.db.models import Q
 from django.http import FileResponse, HttpResponseRedirect
@@ -7,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.compartido.pagination import PaginacionEstandar
+from apps.inventario.models import Material
 from apps.reservas.permissions import (
     EsAdministradorReservas,
     EsGestorDeAlmacen,
@@ -15,12 +18,14 @@ from apps.reservas.permissions import (
     EsPrestatarioAutenticado,
 )
 from apps.reservas.constants import ESTADOS_ACTIVOS
+from apps.reservas.models import Reserva
 from apps.reservas.serializers import (
     ColaMaterialSerializer,
     CrearDiaNoLaborableSerializer,
     CrearReservaExcepcionalSerializer,
     CrearReservaSerializer,
     DiaNoLaborableSerializer,
+    FiltroHistorialReservasSerializer,
     MotivoAccionReservaSerializer,
     ReservaDetalleSerializer,
 )
@@ -41,6 +46,11 @@ from apps.reservas.services import (
     obtener_documento_garantia_reserva,
     rechazar_reserva,
 )
+
+
+def _normalizar_busqueda_material(valor):
+    texto = unicodedata.normalize("NFD", str(valor or ""))
+    return "".join(caracter for caracter in texto if unicodedata.category(caracter) != "Mn").casefold().strip()
 
 
 class CrearReservaView(APIView):
@@ -192,6 +202,56 @@ class MisReservasView(APIView):
         respuesta = paginador.get_paginated_response(datos)
         respuesta.data["reservas_activas"] = reservas_activas
         return respuesta
+
+
+class HistorialReservasView(APIView):
+    """Historial completo de reservas para gestión de almacén."""
+
+    permission_classes = [EsGestorOAdministrador]
+
+    def get(self, request):
+        filtro = FiltroHistorialReservasSerializer(data=request.query_params)
+        filtro.is_valid(raise_exception=True)
+        datos = filtro.validated_data
+
+        reservas = Reserva.objects.select_related(
+            "usuario", "usuario__rol", "material", "instancia", "prestamo"
+        ).order_by("-fecha_solicitud", "-created_at")
+
+        estado = datos.get("estado", "todos")
+        if estado != "todos":
+            reservas = reservas.filter(estado=estado)
+        dni = datos.get("dni", "").strip()
+        if dni:
+            reservas = reservas.filter(usuario__dni__icontains=dni)
+        nombre = datos.get("nombre", "").strip()
+        for termino in nombre.split():
+            reservas = reservas.filter(
+                Q(usuario__nombre__icontains=termino)
+                | Q(usuario__apellido__icontains=termino)
+            )
+        material = datos.get("material", "").strip()
+        if material:
+            termino_material = _normalizar_busqueda_material(material)
+            material_ids = [
+                material_id
+                for material_id, nombre_material, codigo_material in Material.objects.values_list(
+                    "id", "nombre", "codigo_material"
+                )
+                if termino_material in _normalizar_busqueda_material(nombre_material)
+                or termino_material in _normalizar_busqueda_material(codigo_material)
+            ]
+            reservas = reservas.filter(material_id__in=material_ids)
+        if datos.get("fecha_desde"):
+            reservas = reservas.filter(fecha_solicitud__date__gte=datos["fecha_desde"])
+        if datos.get("fecha_hasta"):
+            reservas = reservas.filter(fecha_solicitud__date__lte=datos["fecha_hasta"])
+
+        paginador = PaginacionEstandar()
+        pagina = paginador.paginate_queryset(reservas, request, view=self)
+        return paginador.get_paginated_response(
+            ReservaDetalleSerializer(pagina, many=True).data
+        )
 
 
 class ColaMaterialView(APIView):

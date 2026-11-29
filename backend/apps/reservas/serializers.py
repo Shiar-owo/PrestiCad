@@ -17,6 +17,7 @@ from apps.reservas.constants import (
     HORARIO_ATENCION_INICIO,
     MENSAJES_ERROR_RESERVA,
     MINIMO_MINUTOS_RESERVA,
+    ESTADOS_RESERVA,
 )
 from apps.reservas.models import Reserva
 from apps.reservas.services import calcular_minutos_habiles, calcular_posicion_en_cola
@@ -150,6 +151,28 @@ class MotivoAccionReservaSerializer(serializers.Serializer):
         allow_blank=True,
         trim_whitespace=True,
     )
+
+
+class FiltroHistorialReservasSerializer(serializers.Serializer):
+    estado = serializers.ChoiceField(
+        choices=[("todos", "Todos"), *ESTADOS_RESERVA],
+        required=False,
+        default="todos",
+    )
+    dni = serializers.CharField(required=False, allow_blank=True, max_length=20)
+    nombre = serializers.CharField(required=False, allow_blank=True, max_length=150)
+    material = serializers.CharField(required=False, allow_blank=True, max_length=150)
+    fecha_desde = serializers.DateField(required=False)
+    fecha_hasta = serializers.DateField(required=False)
+
+    def validate(self, attrs):
+        desde = attrs.get("fecha_desde")
+        hasta = attrs.get("fecha_hasta")
+        if desde and hasta and desde > hasta:
+            raise serializers.ValidationError(
+                {"fecha_desde": "La fecha inicial no puede ser posterior a la final."}
+            )
+        return attrs
 
 
 class UsuarioResumenReservaSerializer(serializers.Serializer):

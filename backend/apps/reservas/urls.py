@@ -9,6 +9,7 @@ from apps.reservas.views import (
     DescargarDocumentoGarantiaReservaView,
     DiaNoLaborableDetailView,
     DiasNoLaborablesListCreateView,
+    HistorialReservasView,
     MisReservasView,
     ReservaConfirmadaConversionView,
     RechazarReservaView,
@@ -32,6 +33,7 @@ urlpatterns = [
         name="crear-reserva-excepcion",
     ),
     path("reservas/mis-reservas/", MisReservasView.as_view(), name="mis-reservas"),
+    path("reservas/historial/", HistorialReservasView.as_view(), name="historial-reservas"),
     path("reservas/cola/", ColaMaterialView.as_view(), name="cola-reservas-general"),
     path(
         "reservas/cola/<uuid:material_id>/",

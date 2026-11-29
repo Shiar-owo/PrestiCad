@@ -90,13 +90,13 @@ La creación es idempotente: si las cuentas ya existen, no se restablecen sus co
 
 #### Carga completa de la demo
 
-Con el backend en ejecución, carga los 48 alumnos, cinco docentes, las cuentas administrativas y los artículos con sus imágenes y ejemplares:
+Con el backend en ejecución, carga los 48 alumnos, cinco docentes, las cuentas administrativas, los artículos con sus imágenes y ejemplares, y el escenario de préstamos y reservas:
 
 ```bash
-docker compose exec backend sh -c 'python manage.py cargar_demo_clase && python manage.py crear_usuarios_prueba && python manage.py cargar_inventario_demo'
+docker compose exec backend sh -c 'python manage.py cargar_demo_clase && python manage.py crear_usuarios_prueba && python manage.py cargar_inventario_demo && python manage.py cargar_prestamos_reservas_demo'
 ```
 
-Los correos disponibles se conservan; los demás se generan con el patrón institucional UNSA. Los DNIs son genéricos y los teléfonos quedan vacíos. Usa `CONTRASENA_USUARIOS_PRUEBA` si está configurada; de lo contrario, en desarrollo usa la contraseña de demo inicial. Los comandos de carga se pueden volver a ejecutar: los usuarios se actualizan y los artículos ya existentes se omiten.
+La carga añade ocho préstamos activos, tres reservas confirmadas para el próximo día laborable y dos solicitudes excepcionales en espera de aprobación. Estas incluyen documentos PDF ficticios para la demo; no son documentos personales reales. Los correos disponibles se conservan; los demás se generan con el patrón institucional UNSA. Los DNIs y teléfonos son genéricos. Usa `CONTRASENA_USUARIOS_PRUEBA` si está configurada; de lo contrario, en desarrollo usa la contraseña de demo inicial. Los comandos de carga se pueden volver a ejecutar: los usuarios y artículos existentes se reutilizan, y el escenario de préstamos y reservas omite registros demo ya creados.
 
 #### Reiniciar los datos locales
 

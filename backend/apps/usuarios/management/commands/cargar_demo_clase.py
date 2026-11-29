@@ -64,7 +64,7 @@ class Command(BaseCommand):
             Rol.objects.get_or_create(nombre=nombre, defaults={"descripcion": descripcion})
         roles = {rol.nombre: rol for rol in Rol.objects.all()}
 
-        personas = (
+        personas = [
             {
                 "nombre": nombre,
                 "apellido": apellido,
@@ -76,7 +76,7 @@ class Command(BaseCommand):
                 "tier": perfil_reputacion(indice)[1],
             }
             for indice, (nombre, apellido) in enumerate(ALUMNOS, start=1)
-        )
+        ]
         personas.extend(
             {
                 "nombre": nombre,

@@ -1003,6 +1003,7 @@ class ReservasCalendarioTestCase(APITestCase):
         reserva_2 = crear_reserva(
             usuario=self.prestatario_2,
             material_id=self.material.id,
+            instancia_id=reserva_1.instancia_id,
             justificacion="Proyecto miércoles",
             fecha_inicio=proximo_miercoles,
             fecha_fin=miercoles_fin,

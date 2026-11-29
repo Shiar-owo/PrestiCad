@@ -3,8 +3,8 @@
 from pathlib import Path
 
 from django.conf import settings
-from django.core.files import File
 from django.core.management.base import BaseCommand, CommandError
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import transaction
 
 from apps.inventario.models import Material
@@ -61,18 +61,22 @@ class Command(BaseCommand):
             if not ruta_imagen.is_file():
                 raise CommandError(f"No se encontró la imagen para {nombre}: {ruta_imagen}")
             try:
-                with ruta_imagen.open("rb") as imagen:
-                    registrar_material(
-                        nombre=nombre,
-                        codigo_material=codigo,
-                        tipo=tipo,
-                        descripcion=descripcion,
-                        precio=precio,
-                        marca=marca,
-                        modelo=modelo,
-                        foto=File(imagen, name=archivo),
-                        stock=stock,
-                    )
+                foto = SimpleUploadedFile(
+                    archivo,
+                    ruta_imagen.read_bytes(),
+                    content_type="image/jpeg",
+                )
+                registrar_material(
+                    nombre=nombre,
+                    codigo_material=codigo,
+                    tipo=tipo,
+                    descripcion=descripcion,
+                    precio=precio,
+                    marca=marca,
+                    modelo=modelo,
+                    foto=foto,
+                    stock=stock,
+                )
             except InventarioError as error:
                 raise CommandError(f"No se pudo cargar {nombre}: {error}") from error
             creados += 1

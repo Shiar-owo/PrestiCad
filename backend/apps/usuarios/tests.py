@@ -1456,3 +1456,101 @@ class ListaUsuariosAdminFiltrosTestCase(APITestCase):
         self.assertEqual(respuesta.status_code, status.HTTP_200_OK)
         dnis = [item["dni"] for item in respuesta.json()["results"]]
         self.assertEqual(dnis, ["62000003"])
+
+
+class RegistroDominioTestCase(APITestCase):
+    """Restricción de dominio @unsa.edu.pe en registro público y excepción para admin."""
+
+    URL = "/api/usuarios/"
+
+    def setUp(self):
+        Rol.objects.get_or_create(nombre="prestatario")
+        self.admin = registrar_usuario(
+            nombre="Admin",
+            apellido="Principal",
+            email="admin.dom@unsa.edu.pe",
+            dni="63000001",
+            telefono="987000101",
+            tipo="administrativo",
+            facultad="Sistemas",
+            password="ClaveSegura123",
+        )
+        self.admin.rol = Rol.objects.get_or_create(nombre="administrador")[0]
+        self.admin.save(update_fields=["rol"])
+
+        self.gestor = registrar_usuario(
+            nombre="Gestor",
+            apellido="Almacen",
+            email="gestor.dom@unsa.edu.pe",
+            dni="63000002",
+            telefono="987000102",
+            tipo="administrativo",
+            facultad="Sistemas",
+            password="ClaveSegura123",
+        )
+        self.gestor.rol = Rol.objects.get_or_create(nombre="gestor")[0]
+        self.gestor.save(update_fields=["rol"])
+
+    def _iniciar_sesion(self, usuario):
+        sesion = self.client.session
+        sesion[CLAVE_SESION_USUARIO_ID] = usuario.id
+        sesion[CLAVE_SESION_ULTIMA_ACTIVIDAD] = timezone.now().isoformat()
+        sesion.save()
+
+    def _datos(self, email, dni="63000099"):
+        return {
+            "nombre": "Ana",
+            "apellido": "Torres",
+            "email": email,
+            "dni": dni,
+            "telefono": "987000199",
+            "tipo": "alumno",
+            "facultad": "FISI",
+            "password": "ClaveSegura123",
+        }
+
+    def test_registro_publico_dominio_valido_devuelve_201(self):
+        respuesta = self.client.post(self.URL, self._datos("ana.torres@unsa.edu.pe", "63000010"), format="json")
+        self.assertEqual(respuesta.status_code, status.HTTP_201_CREATED)
+
+    def test_registro_publico_dominio_invalido_devuelve_400(self):
+        respuesta = self.client.post(self.URL, self._datos("ana.torres@gmail.com", "63000011"), format="json")
+        self.assertEqual(respuesta.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("email", respuesta.json())
+
+    def test_gestor_no_puede_registrar_dominio_externo(self):
+        self._iniciar_sesion(self.gestor)
+        respuesta = self.client.post(self.URL, self._datos("gestor.creado@gmail.com", "63000012"), format="json")
+        self.assertEqual(respuesta.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("email", respuesta.json())
+
+    def test_admin_puede_registrar_dominio_externo(self):
+        self._iniciar_sesion(self.admin)
+        respuesta = self.client.post(self.URL, self._datos("externo@gmail.com", "63000013"), format="json")
+        self.assertEqual(respuesta.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(respuesta.json()["email"], "externo@gmail.com")
+
+    def test_admin_puede_elegir_rol_gestor_admin_o_prestatario(self):
+        self._iniciar_sesion(self.admin)
+        for indice, rol_esperado in enumerate(["gestor", "administrador", "prestatario"], start=1):
+            datos = self._datos(f"nuevo.{rol_esperado}@unsa.edu.pe", f"6300002{indice}")
+            datos["rol"] = rol_esperado
+            respuesta = self.client.post(self.URL, datos, format="json")
+            self.assertEqual(respuesta.status_code, status.HTTP_201_CREATED)
+            usuario_creado = Usuario.objects.select_related("rol").get(pk=respuesta.json()["id"])
+            self.assertEqual(usuario_creado.rol.nombre, rol_esperado)
+
+    def test_registro_publico_no_puede_asignar_rol(self):
+        datos = self._datos("escalamiento@unsa.edu.pe", "63000030")
+        datos["rol"] = "administrador"
+        respuesta = self.client.post(self.URL, datos, format="json")
+        self.assertEqual(respuesta.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("rol", respuesta.json())
+
+    def test_gestor_no_puede_asignar_rol_al_registrar(self):
+        self._iniciar_sesion(self.gestor)
+        datos = self._datos("gestor.rol@unsa.edu.pe", "63000031")
+        datos["rol"] = "administrador"
+        respuesta = self.client.post(self.URL, datos, format="json")
+        self.assertEqual(respuesta.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("rol", respuesta.json())

@@ -26,6 +26,8 @@ class FotoPerfilUsuario(serializers.ImageField):
         return f"{settings.MEDIA_URL_PUBLICA.rstrip('/')}/{url.lstrip('/')}"
 
 
+DOMINIO_INSTITUCIONAL = "unsa.edu.pe"
+
 DNI_VALIDATOR = RegexValidator(
     r"^\d{8}$",
     message="El DNI debe tener exactamente 8 dígitos numéricos.",
@@ -204,6 +206,12 @@ class UsuarioRegistroSerializer(RechazarCamposNoPermitidosMixin, serializers.Mod
         choices=TIPOS_USUARIO,
         error_messages={"invalid_choice": "Tipo de usuario inválido."},
     )
+    rol = serializers.ChoiceField(
+        choices=ROLES,
+        required=False,
+        default="prestatario",
+        error_messages={"invalid_choice": "Rol inválido."},
+    )
     password = serializers.CharField(
         write_only=True,
         min_length=8,
@@ -212,6 +220,31 @@ class UsuarioRegistroSerializer(RechazarCamposNoPermitidosMixin, serializers.Mod
             "required": "La contraseña es obligatoria.",
         },
     )
+
+    def _es_administrador(self):
+        request = self.context.get("request")
+        usuario = getattr(request, "user", None)
+        return (
+            usuario is not None
+            and usuario.is_authenticated
+            and hasattr(usuario, "rol")
+            and usuario.rol.nombre == "administrador"
+        )
+
+    def validate_email(self, value):
+        email = value.strip().lower()
+        if not self._es_administrador() and not email.endswith(f"@{DOMINIO_INSTITUCIONAL}"):
+            raise serializers.ValidationError(
+                f"El correo debe pertenecer al dominio @{DOMINIO_INSTITUCIONAL}."
+            )
+        return email
+
+    def validate_rol(self, value):
+        if "rol" not in self.initial_data:
+            return value
+        if not self._es_administrador():
+            raise serializers.ValidationError("No tienes permiso para asignar un rol en el registro.")
+        return value
 
     def validate_telefono(self, value):
         return validar_y_normalizar_telefono(value, default_region="PE", obligatorio=True)
@@ -225,6 +258,7 @@ class UsuarioRegistroSerializer(RechazarCamposNoPermitidosMixin, serializers.Mod
             "dni",
             "telefono",
             "tipo",
+            "rol",
             "facultad",
             "departamento_carrera",
             "password",

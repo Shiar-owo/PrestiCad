@@ -13,6 +13,7 @@ import EstadoVacio from '../components/ui/EstadoVacio'
 import ControlesPaginacion from '../components/ui/ControlesPaginacion'
 import BadgeEstado from '../components/ui/BadgeEstado'
 import ResumenTier from '../components/ui/ResumenTier'
+import { ETIQUETAS_ROL, ETIQUETAS_TIER } from '../constantes/roles'
 import Boton from '../components/ui/Boton'
 import ExitoModal from '../components/ui/ExitoModal'
 
@@ -27,10 +28,62 @@ const ETIQUETAS_TIPO = {
   administrativo: 'Administrativo',
 }
 
-const ETIQUETAS_ROL = {
-  prestatario: 'Prestatario',
-  ...Object.fromEntries(OPCIONES_ROL.map(({ valor, etiqueta }) => [valor, etiqueta])),
+export const OPCIONES_FILTRO_ROL = [
+  { valor: '', etiqueta: 'Todos los roles' },
+  ...Object.entries(ETIQUETAS_ROL).map(([valor, etiqueta]) => ({ valor, etiqueta })),
+]
+
+export const OPCIONES_FILTRO_REPUTACION = [
+  { valor: '', etiqueta: 'Todas las reputaciones' },
+  { valor: 'restringido', etiqueta: ETIQUETAS_TIER.restringido },
+  { valor: 'estandar', etiqueta: ETIQUETAS_TIER.estandar },
+  { valor: 'avanzado', etiqueta: ETIQUETAS_TIER.avanzado },
+]
+
+export const OPCIONES_FILTRO_TIPO = [
+  { valor: '', etiqueta: 'Todos los tipos' },
+  ...Object.entries(ETIQUETAS_TIPO).map(([valor, etiqueta]) => ({ valor, etiqueta })),
+]
+
+const ESTILOS_TIER = {
+  avanzado: 'bg-emerald-50 text-emerald-800 ring-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-700/60',
+  estandar: 'bg-blue-50 text-blue-800 ring-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:ring-blue-700/60',
+  restringido: 'bg-amber-50 text-amber-900 ring-amber-200 dark:bg-amber-500/15 dark:text-amber-200 dark:ring-amber-700/60',
 }
+
+export function obtenerPresentacionReputacion(usuario) {
+  if (usuario?.rol !== 'prestatario') return null
+  const tier = usuario.reputacion_tier
+  return {
+    etiqueta: ETIQUETAS_TIER[tier] || tier || 'Sin tier',
+    estilo: ESTILOS_TIER[tier] || 'bg-superficie-alta text-texto ring-borde',
+  }
+}
+
+export function tieneFiltrosUsuariosActivos({
+  busquedaNombre = '',
+  filtroRol = '',
+  filtroReputacion = '',
+  filtroTipo = '',
+} = {}) {
+  return Boolean(busquedaNombre.trim() || filtroRol || filtroReputacion || filtroTipo)
+}
+
+export function construirParametrosUsuarios({
+  pagina = 1,
+  busquedaNombre = '',
+  filtroRol = '',
+  filtroReputacion = '',
+  filtroTipo = '',
+} = {}) {
+  const params = new URLSearchParams({ page: String(pagina), page_size: '25' })
+  if (busquedaNombre.trim()) params.set('q', busquedaNombre.trim())
+  if (filtroRol) params.set('rol', filtroRol)
+  if (filtroReputacion) params.set('reputacion_tier', filtroReputacion)
+  if (filtroTipo) params.set('tipo', filtroTipo)
+  return params
+}
+
 function UsuariosRoles() {
   useTituloPagina('Usuarios')
   const { usuario: usuarioAutenticado } = useContext(SesionContext)
@@ -46,12 +99,18 @@ function UsuariosRoles() {
   const [error, setError] = useState('')
   const [mensajeExito, setMensajeExito] = useState('')
   const [busquedaNombre, setBusquedaNombre] = useState('')
+  const [filtroRol, setFiltroRol] = useState('')
+  const [filtroReputacion, setFiltroReputacion] = useState('')
+  const [filtroTipo, setFiltroTipo] = useState('')
   const solicitudRef = useRef(0)
 
   useEffect(() => {
-    const temporizador = setTimeout(() => cargarUsuarios(pagina, busquedaNombre), busquedaNombre ? 300 : 0)
+    const temporizador = setTimeout(
+      () => cargarUsuarios({ pagina, busquedaNombre, filtroRol, filtroReputacion, filtroTipo }),
+      busquedaNombre ? 300 : 0,
+    )
     return () => clearTimeout(temporizador)
-  }, [pagina, busquedaNombre])
+  }, [pagina, busquedaNombre, filtroRol, filtroReputacion, filtroTipo])
 
   useEffect(() => {
     if (!perfilSeleccionado) return undefined
@@ -62,13 +121,24 @@ function UsuariosRoles() {
     return () => document.removeEventListener('keydown', manejarEscape)
   }, [perfilSeleccionado])
 
-  async function cargarUsuarios(paginaSolicitada = pagina, q = busquedaNombre) {
+  async function cargarUsuarios({
+    pagina: paginaSolicitada = pagina,
+    busquedaNombre: q = busquedaNombre,
+    filtroRol: rol = filtroRol,
+    filtroReputacion: reputacion = filtroReputacion,
+    filtroTipo: tipo = filtroTipo,
+  } = {}) {
     const idSolicitud = ++solicitudRef.current
     setCargando(true)
     setError('')
     try {
-      const params = new URLSearchParams({ page: String(paginaSolicitada), page_size: '25' })
-      if (q.trim()) params.set('q', q.trim())
+      const params = construirParametrosUsuarios({
+        pagina: paginaSolicitada,
+        busquedaNombre: q,
+        filtroRol: rol,
+        filtroReputacion: reputacion,
+        filtroTipo: tipo,
+      })
       const datos = await api.get(`/usuarios/?${params}`)
       if (idSolicitud !== solicitudRef.current) return
       setUsuarios(Array.isArray(datos.results) ? datos.results : [])
@@ -138,6 +208,32 @@ function UsuariosRoles() {
   }
 
   const usuariosFiltrados = usuarios
+  const hayFiltrosActivos = tieneFiltrosUsuariosActivos({
+    busquedaNombre,
+    filtroRol,
+    filtroReputacion,
+    filtroTipo,
+  })
+
+  function limpiarFiltros() {
+    setBusquedaNombre('')
+    setFiltroRol('')
+    setFiltroReputacion('')
+    setFiltroTipo('')
+    setPagina(1)
+  }
+
+  function renderizarReputacion(usuario) {
+    const presentacion = obtenerPresentacionReputacion(usuario)
+    if (!presentacion) {
+      return <span className="text-sm text-texto-suave">—</span>
+    }
+    return (
+      <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${presentacion.estilo}`}>
+        {presentacion.etiqueta}
+      </span>
+    )
+  }
 
   function renderizarAvatar(usuario) {
     const iniciales = `${usuario.nombre?.[0] || ''}${usuario.apellido?.[0] || ''}`.toUpperCase()
@@ -239,32 +335,72 @@ function UsuariosRoles() {
         </div>
       )}
 
-      {!cargando && totalUsuarios === 0 && !busquedaNombre && (
+      {!cargando && totalUsuarios === 0 && !hayFiltrosActivos && (
         <EstadoVacio titulo="Sin usuarios para gestionar" mensaje="No se encontraron usuarios registrados." />
       )}
 
-      <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <label htmlFor="buscar-usuario-nombre" className="sr-only">
-            Buscar usuario por nombre
-          </label>
-          <div className="relative w-full sm:max-w-sm">
-            <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-texto-suave" />
-            <input
-              id="buscar-usuario-nombre"
-              type="search"
-              value={busquedaNombre}
-              onChange={(evento) => { setBusquedaNombre(evento.target.value); setPagina(1) }}
-              placeholder="Buscar usuario por nombre…"
-              className="w-full rounded-lg border border-borde bg-superficie py-2 pl-9 pr-3 text-sm text-texto placeholder:text-texto-suave focus-visible:outline-2 focus-visible:outline-acento-600"
-            />
+      <div className="mb-4 space-y-3 rounded-xl border border-borde bg-superficie p-3.5 sm:p-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-1">
+            <label htmlFor="buscar-usuario-nombre" className="text-sm font-semibold text-texto">
+              Buscar por nombre
+            </label>
+            <div className="relative">
+              <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-texto-suave" />
+              <input
+                id="buscar-usuario-nombre"
+                type="search"
+                value={busquedaNombre}
+                onChange={(evento) => { setBusquedaNombre(evento.target.value); setPagina(1) }}
+                placeholder="Buscar usuario por nombre…"
+                className="w-full rounded-lg border border-borde bg-white py-2 pl-9 pr-3 text-sm text-texto placeholder:text-texto-suave focus-visible:outline-2 focus-visible:outline-acento-600 dark:bg-superficie"
+              />
+            </div>
           </div>
+          <Campo
+            etiqueta="Rol"
+            nombre="filtroRol"
+            opciones={OPCIONES_FILTRO_ROL}
+            valor={filtroRol}
+            onCambio={(evento) => { setFiltroRol(evento.target.value); setPagina(1) }}
+          />
+          <Campo
+            etiqueta="Reputación"
+            nombre="filtroReputacion"
+            opciones={OPCIONES_FILTRO_REPUTACION}
+            valor={filtroReputacion}
+            onCambio={(evento) => { setFiltroReputacion(evento.target.value); setPagina(1) }}
+          />
+          <Campo
+            etiqueta="Tipo"
+            nombre="filtroTipo"
+            opciones={OPCIONES_FILTRO_TIPO}
+            valor={filtroTipo}
+            onCambio={(evento) => { setFiltroTipo(evento.target.value); setPagina(1) }}
+          />
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-borde/70 pt-2.5">
           <p className="text-xs text-texto-suave" aria-live="polite">
             {totalUsuarios} usuarios
           </p>
+          {hayFiltrosActivos && (
+            <Boton
+              variante="fantasma"
+              tipo="button"
+              tamanio="pequeno"
+              onClick={limpiarFiltros}
+            >
+              Limpiar filtros
+            </Boton>
+          )}
+        </div>
       </div>
 
-      {!cargando && totalUsuarios === 0 && busquedaNombre.trim() && (
-        <EstadoVacio titulo="No se encontraron usuarios" mensaje="Prueba con otro nombre. La búsqueda ignora mayúsculas y tildes." />
+      {!cargando && totalUsuarios === 0 && hayFiltrosActivos && (
+        <EstadoVacio
+          titulo="No se encontraron usuarios"
+          mensaje="Prueba ajustando los filtros o el nombre. La búsqueda ignora mayúsculas y tildes."
+        />
       )}
 
       {!cargando && usuariosFiltrados.length > 0 && (
@@ -284,12 +420,16 @@ function UsuariosRoles() {
                   <div className="shrink-0">{renderizarEstado(usuario)}</div>
                 </div>
 
-                <dl className="mt-4 grid grid-cols-2 gap-3 border-t border-borde pt-3">
+                <dl className="mt-4 grid grid-cols-2 gap-3 border-t border-borde pt-3 sm:grid-cols-3">
                   <div>
                     <dt className="text-xs font-semibold uppercase tracking-wide text-texto-suave">Tipo</dt>
                     <dd className="mt-1 text-sm text-texto">
                       {ETIQUETAS_TIPO[usuario.tipo] || usuario.tipo}
                     </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs font-semibold uppercase tracking-wide text-texto-suave">Reputación</dt>
+                    <dd className="mt-1">{renderizarReputacion(usuario)}</dd>
                   </div>
                   <div>
                     <dt className="text-xs font-semibold uppercase tracking-wide text-texto-suave">Rol actual</dt>
@@ -312,11 +452,12 @@ function UsuariosRoles() {
           <Tarjeta className="overflow-hidden">
             <table className="w-full table-fixed text-sm">
               <colgroup>
-                <col className="w-[20%]" />
-                <col className="w-[19%]" />
-                <col className="w-[14%]" />
                 <col className="w-[18%]" />
-                <col className="w-[12%]" />
+                <col className="w-[18%]" />
+                <col className="w-[11%]" />
+                <col className="w-[11%]" />
+                <col className="w-[15%]" />
+                <col className="w-[10%]" />
                 <col className="w-[17%]" />
               </colgroup>
               <thead>
@@ -324,6 +465,7 @@ function UsuariosRoles() {
                   <th scope="col" className="px-3 py-3 font-bold">Usuario</th>
                   <th scope="col" className="px-3 py-3 font-bold">Email</th>
                   <th scope="col" className="px-3 py-3 font-bold">Tipo</th>
+                  <th scope="col" className="px-3 py-3 font-bold">Reputación</th>
                   <th scope="col" className="px-3 py-3 font-bold">Rol actual</th>
                   <th scope="col" className="px-3 py-3 font-bold">Estado</th>
                   <th scope="col" className="px-3 py-3 font-bold">Acciones</th>
@@ -343,6 +485,9 @@ function UsuariosRoles() {
                       <td className="whitespace-normal break-words px-3 py-3 text-xs">{usuario.email}</td>
                       <td className="whitespace-normal px-3 py-3">
                         {ETIQUETAS_TIPO[usuario.tipo] || usuario.tipo}
+                      </td>
+                      <td className="px-3 py-3">
+                        {renderizarReputacion(usuario)}
                       </td>
                       <td className="px-3 py-3">
                         {renderizarRol(usuario, esCuentaPropia)}

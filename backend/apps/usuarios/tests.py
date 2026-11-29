@@ -1338,3 +1338,116 @@ class ListaUsuariosAdminResumenTestCase(APITestCase):
 
         self.assertIsNone(por_dni["61000001"]["prestamos_activos"])
         self.assertIsNone(por_dni["61000001"]["tiene_prestamos_vencidos"])
+
+
+class ListaUsuariosAdminFiltrosTestCase(APITestCase):
+    """Comprueba los filtros por rol, reputación, tipo y búsqueda en GET /api/usuarios/."""
+
+    def setUp(self):
+        Rol.objects.get_or_create(nombre="prestatario")
+        Rol.objects.get_or_create(nombre="gestor")
+        Rol.objects.get_or_create(nombre="administrador")
+
+        self.admin = registrar_usuario(
+            nombre="Admin",
+            apellido="Filtros",
+            email="admin.filtros@unsa.edu.pe",
+            dni="62000001",
+            telefono="987654401",
+            tipo="administrativo",
+            facultad="Ingeniería",
+            departamento_carrera="Sistemas",
+            password="ClaveSegura123",
+        )
+        self.admin.rol = Rol.objects.get(nombre="administrador")
+        self.admin.save(update_fields=["rol"])
+
+        self.gestor = registrar_usuario(
+            nombre="Lucia",
+            apellido="Gestora",
+            email="lucia.gestora@unsa.edu.pe",
+            dni="62000002",
+            telefono="987654402",
+            tipo="administrativo",
+            facultad="Ingeniería",
+            departamento_carrera="Laboratorio",
+            password="ClaveSegura123",
+        )
+        self.gestor.rol = Rol.objects.get(nombre="gestor")
+        self.gestor.save(update_fields=["rol"])
+
+        self.alumno_avanzado = registrar_usuario(
+            nombre="Marco",
+            apellido="Avanzado",
+            email="marco.avanzado@unsa.edu.pe",
+            dni="62000003",
+            telefono="987654403",
+            tipo="alumno",
+            facultad="Ingeniería",
+            departamento_carrera="Sistemas",
+            password="ClaveSegura123",
+        )
+        self.alumno_avanzado.reputacion_tier = "avanzado"
+        self.alumno_avanzado.save(update_fields=["reputacion_tier"])
+
+        self.docente_restringido = registrar_usuario(
+            nombre="Sofia",
+            apellido="Docente",
+            email="sofia.docente@unsa.edu.pe",
+            dni="62000004",
+            telefono="987654404",
+            tipo="docente",
+            facultad="Ingeniería",
+            departamento_carrera="Electrónica",
+            password="ClaveSegura123",
+        )
+        self.docente_restringido.reputacion_tier = "restringido"
+        self.docente_restringido.save(update_fields=["reputacion_tier"])
+
+        self.alumno_estandar = registrar_usuario(
+            nombre="Diego",
+            apellido="Estandar",
+            email="diego.estandar@unsa.edu.pe",
+            dni="62000005",
+            telefono="987654405",
+            tipo="alumno",
+            facultad="Ingeniería",
+            departamento_carrera="Sistemas",
+            password="ClaveSegura123",
+        )
+
+        sesion = self.client.session
+        sesion[CLAVE_SESION_USUARIO_ID] = self.admin.id
+        sesion[CLAVE_SESION_ULTIMA_ACTIVIDAD] = timezone.now().isoformat()
+        sesion.save()
+
+    def test_filtra_por_rol(self):
+        respuesta = self.client.get("/api/usuarios/?rol=gestor")
+        self.assertEqual(respuesta.status_code, status.HTTP_200_OK)
+        dnis = [item["dni"] for item in respuesta.json()["results"]]
+        self.assertEqual(dnis, ["62000002"])
+
+    def test_filtra_por_reputacion_tier_solo_prestatarios(self):
+        respuesta = self.client.get("/api/usuarios/?reputacion_tier=estandar")
+        self.assertEqual(respuesta.status_code, status.HTTP_200_OK)
+        dnis = [item["dni"] for item in respuesta.json()["results"]]
+        # Admin y gestor tienen reputacion_tier='estandar' por defecto, pero no deben aparecer
+        self.assertEqual(dnis, ["62000005"])
+
+        respuesta_avanzado = self.client.get("/api/usuarios/?reputacion_tier=avanzado")
+        self.assertEqual(
+            [item["dni"] for item in respuesta_avanzado.json()["results"]],
+            ["62000003"],
+        )
+
+    def test_filtra_por_tipo(self):
+        respuesta = self.client.get("/api/usuarios/?tipo=docente")
+        self.assertEqual(respuesta.status_code, status.HTTP_200_OK)
+        dnis = [item["dni"] for item in respuesta.json()["results"]]
+        self.assertEqual(dnis, ["62000004"])
+
+    def test_combina_filtros_con_busqueda_q(self):
+        respuesta = self.client.get("/api/usuarios/?rol=prestatario&tipo=alumno&reputacion_tier=avanzado&q=marco")
+        self.assertEqual(respuesta.status_code, status.HTTP_200_OK)
+        dnis = [item["dni"] for item in respuesta.json()["results"]]
+        self.assertEqual(dnis, ["62000003"])

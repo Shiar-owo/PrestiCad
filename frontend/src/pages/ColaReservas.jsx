@@ -345,7 +345,7 @@ export default function ColaReservas() {
             <Calendar aria-hidden="true" className="size-6" />
           </span>
           <div>
-            <p className="text-xs font-bold uppercase tracking-wider text-acento-700 dark:text-acento-300">Gestión de préstamos</p>
+            <p className="text-xs font-bold uppercase tracking-wider text-acento-700 dark:text-acento-300">Gestión de reservas</p>
             <h2 id="titulo-cola-reservas" className="mt-1 text-xl font-bold text-texto">
               Reservas
             </h2>

@@ -12,6 +12,7 @@ import Skeleton from '../components/ui/Skeleton'
 import Tarjeta from '../components/ui/Tarjeta'
 import ControlesPaginacion from '../components/ui/ControlesPaginacion'
 import ResumenLimitesPrestatario from '../components/prestamos/ResumenLimitesPrestatario'
+import AvisosCancelacionReservas from '../components/reservas/AvisosCancelacionReservas'
 import { ETIQUETAS_TIER, MAXIMO_ACTIVOS_POR_TIER } from '../constantes/catalogo'
 import SesionContext from '../contextos/SesionContext'
 import useTituloPagina from '../hooks/useTituloPagina'
@@ -222,6 +223,7 @@ export default function MisReservas() {
           )}
         </div>
       </CabeceraMisReservas>
+      <AvisosCancelacionReservas onAvisoDescartado={() => setIntento((valor) => valor + 1)} />
 
       {resumenLimites}
 

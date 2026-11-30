@@ -16,6 +16,7 @@ import {
   obtenerElementosSinFotoDevolucion,
   serializarChecklistDevolucion,
   validarChecklistDevolucion,
+  validarJustificacionTardanza,
 } from '../validacionesDevolucion'
 import { validarTamanoSolicitud } from '../prestamos/tamanoSolicitud'
 import { ETIQUETAS_TIER } from '../constantes/roles'
@@ -116,8 +117,15 @@ function ResumenSanciones({ estimacion }) {
           ? `Bonificación +${estimacion.bonificacion} puntos`
           : estimacion.en_tiempo_gracia || estimacion.dias_tardanza === 0
             ? '0 puntos (tiempo de gracia de 30 min)'
-            : `Deducción −${estimacion.deduccion_tardanza} puntos`}
+            : estimacion.tardanza_justificada
+              ? 'Exonerada por justificación (0 puntos)'
+              : `Deducción −${estimacion.deduccion_tardanza} puntos`}
       </CampoResumen>
+      {estimacion.justificacion_tardanza && (
+        <CampoResumen etiqueta="Justificación de retraso">
+          {estimacion.justificacion_tardanza}
+        </CampoResumen>
+      )}
       <CampoResumen etiqueta="Daño detectado">
         {ETIQUETAS_DANO[estimacion.dano]}
         {estimacion.hay_dano && estimacion.deduccion_dano > 0
@@ -149,6 +157,8 @@ function DevolucionPrestamo() {
   const [cargando, setCargando] = useState(true)
   const [errorCarga, setErrorCarga] = useState('')
   const [filas, setFilas] = useState([])
+  const [justificacionTardanza, setJustificacionTardanza] = useState('')
+  const [tardanzaJustificada, setTardanzaJustificada] = useState(false)
   const [errores, setErrores] = useState({})
   const [estimacion, setEstimacion] = useState(null)
   const [estimando, setEstimando] = useState(false)
@@ -218,6 +228,8 @@ function DevolucionPrestamo() {
       api
         .post(`/prestamos/${prestamoId}/devolucion/estimar/`, {
           checklist: serializarChecklistDevolucion(filas),
+          justificacion_tardanza: justificacionTardanza.trim(),
+          tardanza_justificada: tardanzaJustificada,
         })
         .then((respuesta) => {
           if (vigente) setEstimacion(respuesta)
@@ -238,7 +250,16 @@ function DevolucionPrestamo() {
       clearTimeout(temporizador)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filas, detalle, devoluble, etapa, checklistValido, intentoEstimacion])
+  }, [
+    filas,
+    justificacionTardanza,
+    tardanzaJustificada,
+    detalle,
+    devoluble,
+    etapa,
+    checklistValido,
+    intentoEstimacion,
+  ])
 
   function actualizarFila(indice, campo, valor) {
     setFilas((actual) =>
@@ -299,12 +320,23 @@ function DevolucionPrestamo() {
   function irAlResumen(evento) {
     evento.preventDefault()
     const validacion = validarChecklistDevolucion(filas)
+    const errorJustificacion = validarJustificacionTardanza({
+      diasTardanza: estimacion?.dias_tardanza ?? 0,
+      justificacionTardanza,
+      tardanzaJustificada,
+    })
+    if (errorJustificacion) {
+      validacion.justificacion_tardanza = errorJustificacion
+    }
     setErrores(validacion)
     setErrorEnvio('')
     const faltantes = obtenerElementosSinFotoDevolucion(filas)
     setElementosSinFoto(faltantes.length > 0 ? faltantes : null)
     if (faltantes.length > 0) return
-    if (Object.keys(validacion).length > 0) return
+    if (Object.keys(validacion).length > 0) {
+      enfocarPrimerError()
+      return
+    }
     setEtapa('resumen')
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
@@ -313,7 +345,11 @@ function DevolucionPrestamo() {
     setGuardando(true)
     setErrorEnvio('')
     try {
-      const formulario = construirFormularioDevolucion(filas)
+      const aplicaTardanza = (estimacion?.dias_tardanza ?? 0) > 0
+      const formulario = construirFormularioDevolucion(filas, {
+        justificacionTardanza: aplicaTardanza ? justificacionTardanza : '',
+        tardanzaJustificada: aplicaTardanza && tardanzaJustificada,
+      })
       const errorTamano = validarTamanoSolicitud(formulario)
       if (errorTamano) {
         setErrorEnvio(errorTamano)
@@ -779,6 +815,62 @@ function DevolucionPrestamo() {
 
           {errores.checklist && <ErrorAlerta mensaje={errores.checklist} />}
         </fieldset>
+
+        {estimacion && estimacion.dias_tardanza > 0 && (
+          <fieldset className="grid gap-3 rounded-xl border border-amber-300 bg-amber-50/50 p-4 dark:border-amber-700/60 dark:bg-amber-950/20">
+            <legend className="px-2 text-sm font-bold text-amber-900 dark:text-amber-200">
+              Justificación de retraso
+            </legend>
+            <p className="text-xs text-texto-suave">
+              Esta devolución presenta{' '}
+              <strong className="text-texto">{estimacion.dias_tardanza} día(s)</strong> de tardanza
+              (deducción habitual: <strong className="text-error">−{estimacion.deduccion_tardanza_base ?? estimacion.deduccion_tardanza} puntos</strong>).
+              Puedes registrar el motivo explicado por el prestatario y, si corresponde, exonerar la deducción por tardanza.
+            </p>
+            <Campo
+              etiqueta={
+                tardanzaJustificada
+                  ? 'Motivo del retraso'
+                  : 'Justificación del retraso (opcional)'
+              }
+              tipo="area"
+              rows={3}
+              maxLength={500}
+              valor={justificacionTardanza}
+              requerido={tardanzaJustificada}
+              error={errores.justificacion_tardanza}
+              placeholder="Ej. Justificación médica presentada, cierre imprevisto del laboratorio, falla de transporte acreditada..."
+              onCambio={(evento) => {
+                setJustificacionTardanza(evento.target.value)
+                setErrores((actual) => ({ ...actual, justificacion_tardanza: undefined }))
+                setErrorEnvio('')
+              }}
+            />
+            <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-borde bg-white p-3 text-xs dark:bg-superficie">
+              <input
+                type="checkbox"
+                checked={tardanzaJustificada}
+                onChange={(evento) => {
+                  const marcado = evento.target.checked
+                  setTardanzaJustificada(marcado)
+                  if (!marcado) {
+                    setErrores((actual) => ({ ...actual, justificacion_tardanza: undefined }))
+                  }
+                  setErrorEnvio('')
+                }}
+                className="mt-0.5 size-4 shrink-0 rounded text-marca-600"
+              />
+              <span>
+                <strong className="block text-sm text-texto">
+                  Exonerar deducción por tardanza (retraso justificado)
+                </strong>
+                <span className="mt-0.5 block text-texto-suave">
+                  Deja la deducción por tardanza en 0 puntos (sin otorgar bonificación por entrega a tiempo) y exige describir el motivo.
+                </span>
+              </span>
+            </label>
+          </fieldset>
+        )}
 
         <div>
           <h3 className="text-sm font-bold text-texto">Sanciones estimadas</h3>

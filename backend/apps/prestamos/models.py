@@ -271,6 +271,17 @@ class Devolucion(models.Model):
     )
     fecha_devolucion = models.DateTimeField(default=timezone.now)
     checklist_devolucion = models.JSONField(default=list)
+    justificacion_tardanza = models.TextField(
+        blank=True,
+        default="",
+        verbose_name="Justificación de retraso",
+        help_text="Motivo opcional registrado por gestión cuando la devolución supera la tolerancia.",
+    )
+    tardanza_justificada = models.BooleanField(
+        default=False,
+        verbose_name="Tardanza exonerada por justificación",
+        help_text="Si es verdadero, no se aplica deducción por tardanza (sin otorgar bonificación).",
+    )
     resultado = models.JSONField(default=dict)
     reporte = models.FileField(
         upload_to=ruta_reporte,

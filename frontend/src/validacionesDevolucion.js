@@ -24,12 +24,37 @@ export function obtenerElementosSinFotoDevolucion(checklist) {
     ))
 }
 
-export function construirFormularioDevolucion(filas) {
+export function validarJustificacionTardanza({
+  diasTardanza = 0,
+  justificacionTardanza = '',
+  tardanzaJustificada = false,
+} = {}) {
+  const texto = String(justificacionTardanza ?? '').trim()
+  if (texto.length > 500) {
+    return 'La justificación de retraso no puede superar 500 caracteres.'
+  }
+  if (diasTardanza > 0 && tardanzaJustificada && !texto) {
+    return 'Indica el motivo del retraso para exonerar la deducción por tardanza.'
+  }
+  return ''
+}
+
+export function construirFormularioDevolucion(
+  filas,
+  { justificacionTardanza = '', tardanzaJustificada = false } = {},
+) {
   const formulario = new FormData()
   formulario.append('checklist', JSON.stringify(serializarChecklistDevolucion(filas)))
   filas.forEach((fila, indice) => {
     if (fila.foto) formulario.append(`foto_checklist_${indice}`, fila.foto)
   })
+  const textoJustificacion = String(justificacionTardanza ?? '').trim()
+  if (textoJustificacion) {
+    formulario.append('justificacion_tardanza', textoJustificacion)
+  }
+  if (tardanzaJustificada) {
+    formulario.append('tardanza_justificada', 'true')
+  }
   return formulario
 }
 

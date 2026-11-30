@@ -97,6 +97,58 @@ class SugerenciaPrestatarioSerializer(serializers.Serializer):
         return f"{obj.nombre} {obj.apellido}".strip()
 
 
+def _extraer_balance_puntos(prestamo):
+    """Devuelve el balance neto de puntos de la devolución (int) o None si no ha finalizado (PRTCAD-255)."""
+    try:
+        devolucion = prestamo.devolucion
+    except Devolucion.DoesNotExist:
+        return None
+    resultado = devolucion.resultado or {}
+    valor = resultado.get("puntos_delta")
+    if valor is None:
+        valor = resultado.get("delta_reputacion")
+    if valor is None or isinstance(valor, bool):
+        return None
+    try:
+        return int(valor)
+    except (TypeError, ValueError):
+        return None
+
+
+def _serializar_resumen_devolucion(prestamo):
+    """Devuelve el desglose de puntos e impacto de la devolución para el detalle histórico."""
+    try:
+        devolucion = prestamo.devolucion
+    except Devolucion.DoesNotExist:
+        return None
+    resultado = devolucion.resultado or {}
+    return {
+        "balance_puntos": _extraer_balance_puntos(prestamo),
+        "a_tiempo": resultado.get("a_tiempo"),
+        "en_tiempo_gracia": bool(resultado.get("en_tiempo_gracia", False)),
+        "dias_tardanza": int(resultado.get("dias_tardanza") or 0),
+        "bonificacion": int(resultado.get("bonificacion") or 0),
+        "tope_semanal_alcanzado": bool(resultado.get("tope_semanal_alcanzado", False)),
+        "deduccion_tardanza_base": int(
+            resultado.get("deduccion_tardanza_base", resultado.get("deduccion_tardanza") or 0) or 0
+        ),
+        "deduccion_tardanza": int(resultado.get("deduccion_tardanza") or 0),
+        "tardanza_justificada": bool(
+            devolucion.tardanza_justificada or resultado.get("tardanza_justificada", False)
+        ),
+        "justificacion_tardanza": devolucion.justificacion_tardanza
+        or str(resultado.get("justificacion_tardanza", "") or ""),
+        "dano": resultado.get("dano") or "sin_cambios",
+        "hay_dano": bool(resultado.get("hay_dano", False)),
+        "deduccion_dano": int(resultado.get("deduccion_dano") or 0),
+        "cobro_economico": resultado.get("cobro_economico"),
+        "reputacion_antes": resultado.get("reputacion_antes"),
+        "reputacion_despues": resultado.get("reputacion_despues"),
+        "tier_antes": resultado.get("tier_antes"),
+        "tier_despues": resultado.get("tier_despues"),
+    }
+
+
 class PrestamoConsultaSerializer(serializers.ModelSerializer):
     material_id = serializers.UUIDField(source="material.id", read_only=True)
     material_nombre = serializers.CharField(source="material.nombre", read_only=True)
@@ -106,6 +158,7 @@ class PrestamoConsultaSerializer(serializers.ModelSerializer):
     )
     codigo_ejemplar = serializers.SerializerMethodField()
     estado = serializers.CharField(source="estado_consulta", read_only=True)
+    balance_puntos = serializers.SerializerMethodField()
 
     class Meta:
         model = Prestamo
@@ -121,11 +174,15 @@ class PrestamoConsultaSerializer(serializers.ModelSerializer):
             "tiempo_prestamo_dias",
             "estado",
             "es_excepcion",
+            "balance_puntos",
         )
         read_only_fields = fields
 
     def get_codigo_ejemplar(self, prestamo):
         return prestamo.instancia.codigo_ejemplar if prestamo.instancia_id else None
+
+    def get_balance_puntos(self, prestamo):
+        return _extraer_balance_puntos(prestamo)
 
 
 class PrestamoHistorialSerializer(serializers.ModelSerializer):
@@ -137,6 +194,7 @@ class PrestamoHistorialSerializer(serializers.ModelSerializer):
     material_codigo = serializers.SerializerMethodField()
     codigo_ejemplar = serializers.SerializerMethodField()
     estado = serializers.CharField(source="estado_consulta", read_only=True)
+    balance_puntos = serializers.SerializerMethodField()
     material_snapshot = serializers.SerializerMethodField()
     instancia_snapshot = serializers.SerializerMethodField()
 
@@ -157,6 +215,7 @@ class PrestamoHistorialSerializer(serializers.ModelSerializer):
             "tiempo_prestamo_dias",
             "estado",
             "es_excepcion",
+            "balance_puntos",
             "material_snapshot",
             "instancia_snapshot",
         )
@@ -164,6 +223,9 @@ class PrestamoHistorialSerializer(serializers.ModelSerializer):
 
     def get_prestatario_nombre(self, obj):
         return f"{obj.usuario.nombre} {obj.usuario.apellido}".strip()
+
+    def get_balance_puntos(self, obj):
+        return _extraer_balance_puntos(obj)
 
     def get_entregado_por(self, obj):
         return _serializar_actor_prestamo(getattr(obj, "registrado_por", None))
@@ -265,6 +327,10 @@ class PrestamoHistorialDetalleSerializer(serializers.ModelSerializer):
     checklist_inicial = serializers.SerializerMethodField()
     checklist_final = serializers.SerializerMethodField()
     fecha_devolucion = serializers.SerializerMethodField()
+    justificacion_tardanza = serializers.SerializerMethodField()
+    tardanza_justificada = serializers.SerializerMethodField()
+    balance_puntos = serializers.SerializerMethodField()
+    resultado_devolucion = serializers.SerializerMethodField()
     hay_dano = serializers.SerializerMethodField()
     reporte_url = serializers.SerializerMethodField()
 
@@ -289,6 +355,10 @@ class PrestamoHistorialDetalleSerializer(serializers.ModelSerializer):
             "checklist_inicial",
             "checklist_final",
             "fecha_devolucion",
+            "justificacion_tardanza",
+            "tardanza_justificada",
+            "balance_puntos",
+            "resultado_devolucion",
             "hay_dano",
             "reporte_url",
             "documentos_garantia",
@@ -319,6 +389,31 @@ class PrestamoHistorialDetalleSerializer(serializers.ModelSerializer):
             return obj.devolucion.fecha_devolucion
         except Devolucion.DoesNotExist:
             return None
+
+    def get_justificacion_tardanza(self, obj):
+        try:
+            devolucion = obj.devolucion
+        except Devolucion.DoesNotExist:
+            return ""
+        return devolucion.justificacion_tardanza or str(
+            (devolucion.resultado or {}).get("justificacion_tardanza", "") or ""
+        )
+
+    def get_tardanza_justificada(self, obj):
+        try:
+            devolucion = obj.devolucion
+        except Devolucion.DoesNotExist:
+            return False
+        return bool(
+            devolucion.tardanza_justificada
+            or (devolucion.resultado or {}).get("tardanza_justificada", False)
+        )
+
+    def get_balance_puntos(self, obj):
+        return _extraer_balance_puntos(obj)
+
+    def get_resultado_devolucion(self, obj):
+        return _serializar_resumen_devolucion(obj)
 
     def get_hay_dano(self, obj):
         try:

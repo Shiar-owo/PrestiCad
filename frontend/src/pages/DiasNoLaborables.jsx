@@ -64,6 +64,7 @@ export default function DiasNoLaborables() {
   const [error, setError] = useState('')
   const [erroresCampo, setErroresCampo] = useState({})
   const [mensajeExito, setMensajeExito] = useState('')
+  const [resumenCanceladas, setResumenCanceladas] = useState(null)
 
   const hoyIso = obtenerHoyIso()
 
@@ -87,9 +88,18 @@ export default function DiasNoLaborables() {
       })
       invalidarCacheDiasNoLaborables()
       await recargar({ forzar: true })
-      const avisoReservas = respuesta?.reservas_afectadas > 0
-        ? ` Aviso: existen ${respuesta.reservas_afectadas} reserva(s) confirmada(s) previamente para esa fecha.`
+      const canceladas = Number(respuesta?.reservas_canceladas ?? respuesta?.reservas_afectadas ?? 0)
+      const detalleCanceladas = Array.isArray(respuesta?.detalle_reservas_canceladas)
+        ? respuesta.detalle_reservas_canceladas
+        : []
+      const avisoReservas = canceladas > 0
+        ? ` Se cancelaron automáticamente ${canceladas} reserva(s) activa(s) de esa fecha sin penalización y se notificó a los prestatarios en la plataforma.`
         : ''
+      setResumenCanceladas(
+        detalleCanceladas.length > 0
+          ? { fecha, motivo: motivo.trim(), reservas: detalleCanceladas }
+          : null,
+      )
       setMensajeExito(
         `Se inhabilitó el ${formatearFechaLarga(fecha)} (${motivo.trim()}).${avisoReservas}`,
       )
@@ -145,7 +155,9 @@ export default function DiasNoLaborables() {
       <Tarjeta className="p-5">
         <h3 className="text-base font-bold text-texto">Inhabilitar nueva fecha</h3>
         <p className="mt-1 text-xs text-texto-suave">
-          Los sábados y domingos ya están bloqueados automáticamente por defecto.
+          Los sábados y domingos ya están bloqueados automáticamente por defecto. Al inhabilitar un día laborable,{' '}
+          <strong className="text-texto">todas las reservas activas (confirmadas o en espera) programadas para esa fecha se cancelarán automáticamente sin penalización</strong>{' '}
+          y se mostrará un aviso al prestatario en la plataforma.
         </p>
 
         <form onSubmit={manejarRegistro} className="mt-4 grid gap-4 sm:grid-cols-2" noValidate>
@@ -201,6 +213,44 @@ export default function DiasNoLaborables() {
           </div>
         </form>
       </Tarjeta>
+
+      {resumenCanceladas && (
+        <Tarjeta className="border-amber-300 bg-amber-50/70 p-5 space-y-3 dark:border-amber-700/60 dark:bg-amber-950/25">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-amber-950 dark:text-amber-100">
+                Reservas canceladas automáticamente ({resumenCanceladas.reservas.length})
+              </h3>
+              <p className="text-xs text-amber-900/90 dark:text-amber-200/90">
+                Fecha inhabilitada: <strong className="capitalize">{formatearFechaLarga(resumenCanceladas.fecha)}</strong> ({resumenCanceladas.motivo}). Los prestatarios afectados verán el aviso al ingresar.
+              </p>
+            </div>
+            <Boton
+              tipo="button"
+              variante="secundario"
+              tamanio="pequeno"
+              onClick={() => setResumenCanceladas(null)}
+            >
+              Ocultar resumen
+            </Boton>
+          </div>
+          <ul className="space-y-1.5 text-xs">
+            {resumenCanceladas.reservas.map((item) => (
+              <li
+                key={item.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300/70 bg-white/85 px-3 py-2 text-texto dark:border-amber-800/60 dark:bg-superficie/85"
+              >
+                <span>
+                  <strong>{item.material_nombre}</strong> · {item.usuario_nombre} (DNI {item.usuario_dni})
+                </span>
+                <span className="text-texto-suave">
+                  Estado anterior: {item.estado_anterior === 'reservada' ? 'Confirmada' : 'En espera'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Tarjeta>
+      )}
 
       <Tarjeta className="overflow-hidden">
         <div className="border-b border-borde px-5 py-3.5">

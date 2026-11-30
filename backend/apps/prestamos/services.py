@@ -228,7 +228,11 @@ def _consultar_prestamos_con_estado(ahora=None):
 
 def consultar_prestamos_usuario(usuario_id, ahora=None):
     """Lista préstamos propios, deriva vencidos en lectura y prioriza su vencimiento."""
-    return _consultar_prestamos_con_estado(ahora=ahora).filter(usuario_id=usuario_id)
+    return (
+        _consultar_prestamos_con_estado(ahora=ahora)
+        .select_related("devolucion")
+        .filter(usuario_id=usuario_id)
+    )
 
 
 def consultar_historial_prestamos(
@@ -1427,12 +1431,31 @@ def _dias_tardanza(fecha_devolucion, fecha_limite):
     return max(1, math.ceil(diferencia / SEGUNDOS_POR_DIA))
 
 
-def _calcular_resultado(prestamo, checklist, fecha_devolucion):
+def _normalizar_justificacion_tardanza(justificacion_tardanza):
+    """Normaliza y valida la longitud máxima de la justificación de retraso (PRTCAD-254)."""
+    texto = str(justificacion_tardanza or "").strip()
+    if len(texto) > 500:
+        raise PrestamoError(
+            "justificacion_tardanza",
+            "La justificación de retraso no puede superar 500 caracteres.",
+        )
+    return texto
+
+
+def _calcular_resultado(
+    prestamo,
+    checklist,
+    fecha_devolucion,
+    *,
+    tardanza_justificada=False,
+    justificacion_tardanza="",
+):
     """Aplica RN06: bonificación a tiempo, tiempo de gracia de 30 min, tardanza proporcional y sanción por daño.
 
     El daño global es el peor estado del checklist (total prevalece sobre
     parcial) y el cobro solo existe cuando el material tiene costo
-    parametrizado (RF08).
+    parametrizado (RF08). Si hay tardanza y se marca como justificada,
+    se exonera la deducción por tardanza sin otorgar bonificación (PRTCAD-254).
     """
     material = prestamo.material
     usuario = prestamo.usuario
@@ -1454,7 +1477,10 @@ def _calcular_resultado(prestamo, checklist, fecha_devolucion):
     else:
         bonificacion = 0
 
-    deduccion_tardanza = dias_tardanza * material.deduccion_tardanza
+    deduccion_tardanza_base = dias_tardanza * material.deduccion_tardanza
+    tardanza_exonerada = dias_tardanza > 0 and bool(tardanza_justificada)
+    deduccion_tardanza = 0 if tardanza_exonerada else deduccion_tardanza_base
+    justificacion_efectiva = justificacion_tardanza if dias_tardanza > 0 else ""
 
     estados = {item["estado"] for item in checklist}
     if "dano_total" in estados:
@@ -1485,7 +1511,10 @@ def _calcular_resultado(prestamo, checklist, fecha_devolucion):
         "bonificacion_base": bonificacion_base,
         "bonificacion": bonificacion,
         "tope_semanal_alcanzado": tope_semanal_alcanzado,
+        "deduccion_tardanza_base": deduccion_tardanza_base,
         "deduccion_tardanza": deduccion_tardanza,
+        "tardanza_justificada": tardanza_exonerada,
+        "justificacion_tardanza": justificacion_efectiva,
         "dano": dano,
         "hay_dano": dano != "sin_cambios",
         "deduccion_dano_base": deduccion_dano_base,
@@ -1499,14 +1528,28 @@ def _calcular_resultado(prestamo, checklist, fecha_devolucion):
     }
 
 
-def estimar_devolucion(*, prestamo_id, checklist_devolucion, fecha_devolucion=None):
+def estimar_devolucion(
+    *,
+    prestamo_id,
+    checklist_devolucion,
+    fecha_devolucion=None,
+    justificacion_tardanza="",
+    tardanza_justificada=False,
+):
     """Resumen de sanciones sin persistir nada: misma fuentes que el registro."""
     prestamo = _obtener_prestamo_para_devolucion(prestamo_id)
     _validar_estado_devoluble(prestamo)
     _validar_checklist_devolucion(checklist_devolucion, prestamo)
+    justificacion_limpia = _normalizar_justificacion_tardanza(justificacion_tardanza)
     checklist = _normalizar_checklist_devolucion(checklist_devolucion)
     fecha_devolucion = fecha_devolucion or timezone.now()
-    return _calcular_resultado(prestamo, checklist, fecha_devolucion)
+    return _calcular_resultado(
+        prestamo,
+        checklist,
+        fecha_devolucion,
+        tardanza_justificada=tardanza_justificada,
+        justificacion_tardanza=justificacion_limpia,
+    )
 
 
 def _generar_reporte_de_dano(devolucion):
@@ -1524,6 +1567,8 @@ def registrar_devolucion(
     fotos_checklist=None,
     realizado_por,
     fecha_devolucion=None,
+    justificacion_tardanza="",
+    tardanza_justificada=False,
 ):
     """Devuelve el préstamo con sanciones, estados actualizados y registro 1:1.
 
@@ -1537,15 +1582,28 @@ def registrar_devolucion(
     if fotos_checklist is None:
         fotos_checklist = [None] * len(checklist_devolucion)
     _validar_evidencia_devolucion(checklist_devolucion, fotos_checklist)
+    justificacion_limpia = _normalizar_justificacion_tardanza(justificacion_tardanza)
     checklist = _normalizar_checklist_devolucion(checklist_devolucion)
     fecha_devolucion = fecha_devolucion or timezone.now()
 
-    resultado = _calcular_resultado(prestamo, checklist, fecha_devolucion)
+    resultado = _calcular_resultado(
+        prestamo,
+        checklist,
+        fecha_devolucion,
+        tardanza_justificada=tardanza_justificada,
+        justificacion_tardanza=justificacion_limpia,
+    )
+    if resultado["tardanza_justificada"] and not justificacion_limpia:
+        raise PrestamoError(
+            "justificacion_tardanza",
+            "Indica el motivo del retraso para exonerar la deducción por tardanza.",
+        )
+
     if resultado["dano"] == "dano_total":
         tipo_movimiento = "sancion_dano_total"
     elif resultado["dano"] == "dano_parcial":
         tipo_movimiento = "sancion_dano_parcial"
-    elif resultado["dias_tardanza"] > 0 or resultado["deduccion_tardanza"] > 0:
+    elif resultado["deduccion_tardanza"] > 0:
         tipo_movimiento = "sancion_tardanza"
     elif resultado["a_tiempo"]:
         tipo_movimiento = "bonificacion_devolucion"
@@ -1609,6 +1667,8 @@ def registrar_devolucion(
         realizado_por=realizado_por,
         fecha_devolucion=fecha_devolucion,
         checklist_devolucion=checklist,
+        justificacion_tardanza=resultado["justificacion_tardanza"],
+        tardanza_justificada=resultado["tardanza_justificada"],
         resultado=resultado,
     )
     fotos_guardadas = []

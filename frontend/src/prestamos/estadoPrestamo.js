@@ -31,6 +31,36 @@ export function textoEstadoPrestamo(prestamo, estado = prestamo.estado) {
   return presentarEstadoPrestamo(estado).texto
 }
 
+export function obtenerResumenBalancePuntos(prestamo) {
+  if (!prestamo) return null
+  const estado = prestamo.estado_visible ?? prestamo.estado
+  if (estado !== 'devuelto') return null
+  const valor = prestamo.balance_puntos
+  if (typeof valor !== 'number' || !Number.isFinite(valor)) return null
+  if (valor > 0) {
+    return {
+      valor,
+      texto: `+${valor} pts`,
+      etiqueta: 'Puntos ganados',
+      tono: 'positivo',
+    }
+  }
+  if (valor < 0) {
+    return {
+      valor,
+      texto: `${valor} pts`,
+      etiqueta: 'Puntos perdidos',
+      tono: 'negativo',
+    }
+  }
+  return {
+    valor: 0,
+    texto: '0 pts',
+    etiqueta: 'Sin variación',
+    tono: 'neutro',
+  }
+}
+
 export function ordenarPrestamos(prestamos, ahora = new Date()) {
   return prestamos
     .map((prestamo) => ({

@@ -384,6 +384,12 @@ class EstimarDevolucionView(APIView):
             resultado = estimar_devolucion(
                 prestamo_id=prestamo_id,
                 checklist_devolucion=serializer.validated_data["checklist"],
+                justificacion_tardanza=serializer.validated_data.get(
+                    "justificacion_tardanza", ""
+                ),
+                tardanza_justificada=serializer.validated_data.get(
+                    "tardanza_justificada", False
+                ),
             )
         except PrestamoError as error:
             return _respuesta_error(error)
@@ -407,6 +413,12 @@ class RegistrarDevolucionView(APIView):
                 checklist_devolucion=serializer.validated_data["checklist"],
                 fotos_checklist=serializer.validated_data.get("fotos_checklist", []),
                 realizado_por=request.usuario_autenticado,
+                justificacion_tardanza=serializer.validated_data.get(
+                    "justificacion_tardanza", ""
+                ),
+                tardanza_justificada=serializer.validated_data.get(
+                    "tardanza_justificada", False
+                ),
             )
         except PrestamoError as error:
             return _respuesta_error(error)

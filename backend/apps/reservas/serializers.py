@@ -280,6 +280,7 @@ class ReservaDetalleSerializer(serializers.ModelSerializer):
             "excepcion_aprobada",
             "motivo_rechazo",
             "motivo_cancelacion",
+            "aviso_cancelacion_pendiente",
             "fecha_solicitud",
             "fecha_creacion",
             "fecha_inicio",

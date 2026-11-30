@@ -34,6 +34,10 @@ export default function HistorialPrestamos() {
   const [searchParams, setSearchParams] = useSearchParams()
   const dniInicialUrl = normalizarDniUrl(searchParams.get('dni'))
   const nombreInicialUrl = dniInicialUrl ? '' : (searchParams.get('nombre') || '').trim()
+  const prestamoIdParametro = Number(searchParams.get('prestamoId'))
+  const prestamoIdUrl = Number.isInteger(prestamoIdParametro) && prestamoIdParametro > 0
+    ? prestamoIdParametro
+    : null
   const [estado, setEstado] = useState('todos')
   const [nombreEntrada, setNombreEntrada] = useState(nombreInicialUrl)
   const [nombreFiltro, setNombreFiltro] = useState(nombreInicialUrl)
@@ -44,7 +48,9 @@ export default function HistorialPrestamos() {
   const [pagina, setPagina] = useState(1)
   const [intento, setIntento] = useState(0)
   const [consulta, setConsulta] = useState(CONSULTA_INICIAL)
-  const [prestamoSeleccionado, setPrestamoSeleccionado] = useState(null)
+  const [prestamoSeleccionado, setPrestamoSeleccionado] = useState(
+    () => (prestamoIdUrl ? { id: prestamoIdUrl } : null),
+  )
   const navegacionPendiente = useRef('')
   const ultimaQueryRef = useRef(searchParams.toString())
 
@@ -65,14 +71,14 @@ export default function HistorialPrestamos() {
     ultimaQueryRef.current = queryActual
     const dniUrl = normalizarDniUrl(searchParams.get('dni'))
     const nombreUrl = dniUrl ? '' : (searchParams.get('nombre') || '').trim()
-    setPrestamoSeleccionado(null)
+    setPrestamoSeleccionado(prestamoIdUrl ? { id: prestamoIdUrl } : null)
     navegacionPendiente.current = ''
     setDniEntrada(dniUrl)
     setDniFiltro(dniUrl)
     setNombreEntrada(nombreUrl)
     setNombreFiltro(nombreUrl)
     setPagina(1)
-  }, [queryActual, searchParams])
+  }, [queryActual, searchParams, prestamoIdUrl])
 
   useEffect(() => {
     if (dniFiltro) return undefined
@@ -173,6 +179,17 @@ export default function HistorialPrestamos() {
     setPrestamoSeleccionado(null)
     navegacionPendiente.current = ''
     setPagina((actual) => actual + (direccion === 'anterior' ? -1 : 1))
+  }
+
+  function seleccionarPrestamo(prestamo) {
+    setPrestamoSeleccionado(prestamo)
+    if (!prestamo && prestamoIdUrl) {
+      const parametros = new URLSearchParams(searchParams)
+      parametros.delete('prestamoId')
+      const texto = parametros.toString()
+      ultimaQueryRef.current = texto
+      setSearchParams(parametros, { replace: true })
+    }
   }
 
   const count = consulta.datos?.count ?? 0
@@ -337,7 +354,7 @@ export default function HistorialPrestamos() {
             <ListaHistorialPrestamos
               prestamos={results}
               seleccionado={prestamoSeleccionado}
-              onSeleccionar={setPrestamoSeleccionado}
+              onSeleccionar={seleccionarPrestamo}
               onAnteriorPagina={() => cambiarPaginaDesdeDetalle('anterior')}
               onSiguientePagina={() => cambiarPaginaDesdeDetalle('siguiente')}
               hayPaginaAnterior={Boolean(previous)}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { CalendarDays, Package, Search } from 'lucide-react'
+import { Link } from 'react-router'
 
 import { api } from '../api/client'
 import BadgeEstado from '../components/ui/BadgeEstado'
@@ -154,6 +155,12 @@ export default function HistorialReservas() {
                   {reserva.justificacion && <p className="rounded-xl bg-superficie-alta/50 p-3 text-sm text-texto"><span className="font-semibold">Justificación: </span>{reserva.justificacion}</p>}
                   {motivo && <p className="rounded-xl bg-red-50 p-3 text-sm text-red-800 dark:bg-red-950/30 dark:text-red-200">{motivo}</p>}
                   {reserva.es_excepcion && <p className="inline-flex items-center gap-2 text-xs font-semibold text-amber-800 dark:text-amber-300"><CalendarDays aria-hidden="true" className="size-4" />Solicitud por excepción académica</p>}
+                  {reserva.prestamo_id && <Link
+                    to={`/panel/historial?prestamoId=${encodeURIComponent(reserva.prestamo_id)}`}
+                    className="inline-flex items-center rounded-lg border border-acento-300 px-3 py-2 text-sm font-semibold text-acento-800 transition-colors hover:bg-acento-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-acento-600 dark:border-acento-700 dark:text-acento-300 dark:hover:bg-acento-900/30"
+                  >
+                    Ver préstamo asociado (ID de Préstamo: #{reserva.prestamo_id})
+                  </Link>}
                 </Tarjeta>
               </li>
             )

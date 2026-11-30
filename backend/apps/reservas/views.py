@@ -1,7 +1,7 @@
 import unicodedata
 
 from django.core.paginator import Paginator
-from django.db.models import Q
+from django.db.models import Prefetch, Q, prefetch_related_objects
 from django.http import FileResponse, HttpResponseRedirect
 from rest_framework import status
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
@@ -19,6 +19,7 @@ from apps.reservas.permissions import (
 )
 from apps.reservas.constants import ESTADOS_ACTIVOS
 from apps.reservas.models import Reserva
+from apps.usuarios.models import TransaccionReputacion
 from apps.reservas.serializers import (
     ColaMaterialSerializer,
     CrearDiaNoLaborableSerializer,
@@ -249,8 +250,26 @@ class HistorialReservasView(APIView):
 
         paginador = PaginacionEstandar()
         pagina = paginador.paginate_queryset(reservas, request, view=self)
+        if pagina:
+            ids_reserva = [str(reserva.pk) for reserva in pagina]
+            prefetch_related_objects(
+                pagina,
+                Prefetch(
+                    "usuario__transacciones_reputacion",
+                    queryset=TransaccionReputacion.objects.filter(
+                        tipo="sancion_reserva_vencida",
+                        puntos_delta__lt=0,
+                        reserva_id__in=ids_reserva,
+                    ),
+                    to_attr="penalizaciones_reserva_historial",
+                ),
+            )
         return paginador.get_paginated_response(
-            ReservaDetalleSerializer(pagina, many=True).data
+            ReservaDetalleSerializer(
+                pagina,
+                many=True,
+                context={"incluir_penalizacion_reserva": True},
+            ).data
         )
 
 

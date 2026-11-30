@@ -258,7 +258,13 @@ class ReservaDetalleSerializer(serializers.ModelSerializer):
     prestamo_id = serializers.IntegerField(read_only=True)
     posicion_cola = serializers.SerializerMethodField()
     garantia = serializers.SerializerMethodField()
+    penalizacion_reserva = serializers.SerializerMethodField()
     fecha_creacion = serializers.DateTimeField(source="fecha_solicitud", read_only=True)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not self.context.get("incluir_penalizacion_reserva", False):
+            self.fields.pop("penalizacion_reserva", None)
 
     class Meta:
         model = Reserva
@@ -284,6 +290,7 @@ class ReservaDetalleSerializer(serializers.ModelSerializer):
             "fecha_recojo",
             "posicion_cola",
             "garantia",
+            "penalizacion_reserva",
             "created_at",
             "updated_at",
         ]
@@ -312,6 +319,26 @@ class ReservaDetalleSerializer(serializers.ModelSerializer):
                 and comp_disp
             ),
             "fecha_registro": garantia.fecha_registro,
+        }
+
+    def get_penalizacion_reserva(self, obj):
+        if not self.context.get("incluir_penalizacion_reserva", False):
+            return None
+        movimientos = [
+            movimiento
+            for movimiento in getattr(
+                obj.usuario, "penalizaciones_reserva_historial", []
+            )
+            if movimiento.reserva_id == str(obj.pk)
+        ]
+        if not movimientos:
+            return None
+        puntos_perdidos = sum(abs(movimiento.puntos_delta) for movimiento in movimientos)
+        ultimo_movimiento = max(movimientos, key=lambda movimiento: (movimiento.fecha, movimiento.pk))
+        return {
+            "puntos_perdidos": puntos_perdidos,
+            "fecha": ultimo_movimiento.fecha,
+            "motivo": ultimo_movimiento.descripcion,
         }
 
 

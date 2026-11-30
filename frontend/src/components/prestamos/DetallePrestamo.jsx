@@ -7,7 +7,7 @@ import {
   DURACION_MAXIMA_PRESTAMO_MINUTOS,
   formatearDuracionMinutos,
 } from '../../constantes/checklistPrestamo'
-import { textoEstadoPrestamo } from '../../prestamos/estadoPrestamo'
+import { obtenerResumenBalancePuntos, textoEstadoPrestamo } from '../../prestamos/estadoPrestamo'
 import BadgeEstado from '../ui/BadgeEstado'
 import Boton from '../ui/Boton'
 import ErrorAlerta from '../ui/ErrorAlerta'
@@ -608,22 +608,78 @@ export default function DetallePrestamo({
           </section>
 
           {/* Checklist al devolver - solo si está devuelto */}
-          {detalle.estado === 'devuelto' && (
+          {detalle.estado === 'devuelto' && (() => {
+            const balanceDetalle = obtenerResumenBalancePuntos(detalle)
+            const resumenDev = detalle.resultado_devolucion
+            return (
             <section className="rounded-xl border border-borde bg-white dark:bg-superficie p-3">
               <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-marca-100 text-marca-800 dark:bg-marca-900/30 dark:text-marca-300 text-[11px] font-bold uppercase tracking-wider">
                   Checklist al devolver
                 </span>
-                {detalle.hay_dano !== null && (
-                  <span className={`px-1.5 py-0.5 rounded text-[11px] font-bold uppercase tracking-wider ${
-                    detalle.hay_dano
-                      ? 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
-                      : 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300'
-                  }`}>
-                    {detalle.hay_dano ? 'Con daño detectado' : 'Sin daño'}
-                  </span>
-                )}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {balanceDetalle && (
+                    <span
+                      className={`px-2 py-0.5 rounded text-[11px] font-bold ${
+                        balanceDetalle.tono === 'positivo'
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : balanceDetalle.tono === 'negativo'
+                            ? 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300'
+                            : 'bg-superficie-alta text-texto'
+                      }`}
+                    >
+                      Balance: {balanceDetalle.texto}
+                    </span>
+                  )}
+                  {detalle.hay_dano !== null && (
+                    <span className={`px-1.5 py-0.5 rounded text-[11px] font-bold uppercase tracking-wider ${
+                      detalle.hay_dano
+                        ? 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
+                        : 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300'
+                    }`}>
+                      {detalle.hay_dano ? 'Con daño detectado' : 'Sin daño'}
+                    </span>
+                  )}
+                </div>
               </div>
+              {resumenDev && balanceDetalle && (
+                <div className="mb-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-borde bg-superficie-alta/40 px-3 py-2 text-xs text-texto-suave">
+                  <span>
+                    Balance total:{' '}
+                    <strong
+                      className={
+                        balanceDetalle.tono === 'positivo'
+                          ? 'text-emerald-700 dark:text-emerald-300'
+                          : balanceDetalle.tono === 'negativo'
+                            ? 'text-red-700 dark:text-red-300'
+                            : 'text-texto'
+                      }
+                    >
+                      {balanceDetalle.texto}
+                    </strong>
+                  </span>
+                  {resumenDev.bonificacion > 0 && (
+                    <span>Bonificación: <strong className="text-emerald-700 dark:text-emerald-300">+{resumenDev.bonificacion} pts</strong></span>
+                  )}
+                  {resumenDev.deduccion_tardanza > 0 && (
+                    <span>Tardanza: <strong className="text-red-700 dark:text-red-300">−{resumenDev.deduccion_tardanza} pts</strong></span>
+                  )}
+                  {resumenDev.tardanza_justificada && (
+                    <span>Tardanza: <strong className="text-emerald-700 dark:text-emerald-300">exonerada (0 pts)</strong></span>
+                  )}
+                  {resumenDev.deduccion_dano > 0 && (
+                    <span>Daño: <strong className="text-red-700 dark:text-red-300">−{resumenDev.deduccion_dano} pts</strong></span>
+                  )}
+                  {resumenDev.reputacion_antes !== null
+                    && resumenDev.reputacion_antes !== undefined
+                    && resumenDev.reputacion_despues !== null
+                    && resumenDev.reputacion_despues !== undefined && (
+                    <span>
+                      Reputación: <strong className="text-texto">{resumenDev.reputacion_antes} → {resumenDev.reputacion_despues} pts</strong>
+                    </span>
+                  )}
+                </div>
+              )}
               {detalle.checklist_final?.length ? (
                 <div className="space-y-1.5">
                   {detalle.checklist_final.map((elemento, indice) => (
@@ -682,8 +738,26 @@ export default function DetallePrestamo({
                   </a>
                 </div>
               )}
+              {(detalle.justificacion_tardanza || detalle.tardanza_justificada) && (
+                <div className="mt-2.5 rounded-lg border border-amber-300 bg-amber-50/70 p-2.5 text-xs dark:border-amber-700/60 dark:bg-amber-950/30">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold uppercase tracking-wider text-amber-900 dark:text-amber-200">
+                      Justificación de retraso
+                    </span>
+                    {detalle.tardanza_justificada && (
+                      <span className="rounded-full border border-emerald-300 bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                        Tardanza exonerada (0 pts)
+                      </span>
+                    )}
+                  </div>
+                  {detalle.justificacion_tardanza && (
+                    <p className="mt-1 text-sm text-texto">{detalle.justificacion_tardanza}</p>
+                  )}
+                </div>
+              )}
             </section>
-          )}
+            )
+          })()}
 
           {/* Documentos de garantía */}
           <section className="rounded-xl border border-borde bg-white dark:bg-superficie p-3">

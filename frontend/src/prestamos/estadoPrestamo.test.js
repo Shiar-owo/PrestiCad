@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   obtenerEstadoVisible,
+  obtenerResumenBalancePuntos,
   ordenarPrestamos,
   presentarEstadoPrestamo,
   textoEstadoPrestamo,
@@ -73,5 +74,35 @@ describe('ordenarPrestamos', () => {
       'activo',
     ])
     expect(prestamos[0]).not.toHaveProperty('estado_visible')
+  })
+})
+
+describe('obtenerResumenBalancePuntos (PRTCAD-255)', () => {
+  it('muestra puntos ganados, perdidos o sin variación en préstamos completados', () => {
+    expect(obtenerResumenBalancePuntos({ estado: 'devuelto', balance_puntos: 15 })).toEqual({
+      valor: 15,
+      texto: '+15 pts',
+      etiqueta: 'Puntos ganados',
+      tono: 'positivo',
+    })
+    expect(obtenerResumenBalancePuntos({ estado: 'devuelto', balance_puntos: -40 })).toEqual({
+      valor: -40,
+      texto: '-40 pts',
+      etiqueta: 'Puntos perdidos',
+      tono: 'negativo',
+    })
+    expect(obtenerResumenBalancePuntos({ estado: 'devuelto', balance_puntos: 0 })).toEqual({
+      valor: 0,
+      texto: '0 pts',
+      etiqueta: 'Sin variación',
+      tono: 'neutro',
+    })
+  })
+
+  it('devuelve null para préstamos activos, vencidos o sin balance numérico', () => {
+    expect(obtenerResumenBalancePuntos({ estado: 'activo', balance_puntos: 15 })).toBeNull()
+    expect(obtenerResumenBalancePuntos({ estado: 'vencido', balance_puntos: -10 })).toBeNull()
+    expect(obtenerResumenBalancePuntos({ estado: 'devuelto', balance_puntos: null })).toBeNull()
+    expect(obtenerResumenBalancePuntos(null)).toBeNull()
   })
 })

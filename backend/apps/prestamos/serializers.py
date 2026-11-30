@@ -373,6 +373,16 @@ class DevolucionIngresoSerializer(
         required=False,
         write_only=True,
     )
+    justificacion_tardanza = serializers.CharField(
+        max_length=500,
+        required=False,
+        allow_blank=True,
+        default="",
+    )
+    tardanza_justificada = serializers.BooleanField(
+        required=False,
+        default=False,
+    )
 
     def to_internal_value(self, data):
         checklist = data.get("checklist") if hasattr(data, "get") else None
@@ -435,7 +445,14 @@ class DevolucionResultadoSerializer(serializers.Serializer):
     en_tiempo_gracia = serializers.BooleanField(required=False, default=False)
     dias_tardanza = serializers.IntegerField()
     bonificacion = serializers.IntegerField()
+    deduccion_tardanza_base = serializers.IntegerField(required=False)
     deduccion_tardanza = serializers.IntegerField()
+    tardanza_justificada = serializers.BooleanField(required=False, default=False)
+    justificacion_tardanza = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+    )
     dano = serializers.ChoiceField(choices=ESTADOS_CHECKLIST_DEVOLUCION)
     hay_dano = serializers.BooleanField()
     deduccion_dano_base = serializers.IntegerField(required=False)

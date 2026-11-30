@@ -1056,6 +1056,7 @@ class MisPrestamosAPITestCase(APITestCase):
         "tiempo_prestamo_dias",
         "estado",
         "es_excepcion",
+        "balance_puntos",
     }
 
     def setUp(self):
@@ -1152,6 +1153,7 @@ class HistorialPrestamosAPITestCase(APITestCase):
         "tiempo_prestamo_dias",
         "estado",
         "es_excepcion",
+        "balance_puntos",
         "material_snapshot",
         "instancia_snapshot",
     }
@@ -4244,4 +4246,212 @@ class LimitesPrestamosActivosTestCase(TestCase):
             )
             self.assertEqual(resp_despues.status_code, 200)
             self.assertEqual(resp_despues.json()["materiales_prestados_ids"], [])
+
+
+class JustificacionTardanzaYBalancePuntosTestCase(TestCase):
+    """Pruebas de PRTCAD-254 (justificación/exoneración de retraso) y PRTCAD-255 (balance de puntos)."""
+
+    def setUp(self):
+        self.gestor = crear_usuario("gestor_prtcad254@unsa.edu.pe", "51000001", rol="gestor")
+        self.prestatario = crear_usuario(
+            "prest_prtcad254@unsa.edu.pe",
+            "51000002",
+            reputacion_tier="estandar",
+            reputacion_puntaje=50,
+        )
+        self.material = crear_material(
+            codigo_material="MAT-254-01",
+            tier_minimo_requerido="estandar",
+            bonificacion_tiempo=15,
+            deduccion_tardanza=10,
+            deduccion_dano_parcial=30,
+            deduccion_dano_total=60,
+        )
+
+    def _cliente_autenticado(self, usuario, ahora=None):
+        cliente = APIClient()
+        sesion = cliente.session
+        sesion[CLAVE_SESION_USUARIO_ID] = usuario.id
+        sesion[CLAVE_SESION_ULTIMA_ACTIVIDAD] = (ahora or timezone.now()).isoformat()
+        sesion.save()
+        return cliente
+
+    def _crear_prestamo(self, material=None):
+        mat = material or self.material
+        return registrar_prestamo(
+            dni_prestatario=self.prestatario.dni,
+            material_id=mat.id,
+            tiempo_prestamo_dias=1,
+            checklist_inicial=[{"elemento": "Equipo", "observacion": ""}],
+            registrado_por=self.gestor,
+        )
+
+    def test_devolucion_tardia_acepta_justificacion_opcional_sin_exonerar(self):
+        prestamo = self._crear_prestamo()
+        fecha_tardia = prestamo.fecha_limite + timedelta(days=1, hours=2)
+
+        devolucion = registrar_devolucion(
+            prestamo_id=prestamo.id,
+            checklist_devolucion=[{"elemento": "Equipo", "estado": "sin_cambios", "observacion": ""}],
+            realizado_por=self.gestor,
+            fecha_devolucion=fecha_tardia,
+            justificacion_tardanza="Retraso por tráfico en transporte público.",
+            tardanza_justificada=False,
+        )
+
+        self.assertEqual(devolucion.justificacion_tardanza, "Retraso por tráfico en transporte público.")
+        self.assertFalse(devolucion.tardanza_justificada)
+        self.assertEqual(devolucion.resultado["dias_tardanza"], 2)
+        self.assertEqual(devolucion.resultado["deduccion_tardanza"], 20)
+        self.assertEqual(devolucion.resultado["puntos_delta"], -20)
+        self.prestatario.refresh_from_db()
+        self.assertEqual(self.prestatario.reputacion_puntaje, 30)
+
+    def test_devolucion_tardia_con_exoneracion_anula_deduccion_sin_bonificacion(self):
+        from apps.usuarios.models import TransaccionReputacion
+
+        prestamo = self._crear_prestamo()
+        fecha_tardia = prestamo.fecha_limite + timedelta(days=1, hours=2)
+
+        devolucion = registrar_devolucion(
+            prestamo_id=prestamo.id,
+            checklist_devolucion=[{"elemento": "Equipo", "estado": "sin_cambios", "observacion": ""}],
+            realizado_por=self.gestor,
+            fecha_devolucion=fecha_tardia,
+            justificacion_tardanza="Descanso médico acreditado en secretaría.",
+            tardanza_justificada=True,
+        )
+
+        self.assertTrue(devolucion.tardanza_justificada)
+        self.assertEqual(devolucion.justificacion_tardanza, "Descanso médico acreditado en secretaría.")
+        self.assertEqual(devolucion.resultado["dias_tardanza"], 2)
+        self.assertEqual(devolucion.resultado["deduccion_tardanza_base"], 20)
+        self.assertEqual(devolucion.resultado["deduccion_tardanza"], 0)
+        self.assertEqual(devolucion.resultado["bonificacion"], 0)
+        self.assertEqual(devolucion.resultado["puntos_delta"], 0)
+        self.prestatario.refresh_from_db()
+        self.assertEqual(self.prestatario.reputacion_puntaje, 50)
+        self.assertFalse(TransaccionReputacion.objects.filter(prestamo_id=prestamo.id).exists())
+
+    def test_devolucion_tardia_exonerada_exige_motivo(self):
+        prestamo = self._crear_prestamo()
+        fecha_tardia = prestamo.fecha_limite + timedelta(hours=3)
+
+        with self.assertRaises(PrestamoError) as ctx:
+            registrar_devolucion(
+                prestamo_id=prestamo.id,
+                checklist_devolucion=[{"elemento": "Equipo", "estado": "sin_cambios", "observacion": ""}],
+                realizado_por=self.gestor,
+                fecha_devolucion=fecha_tardia,
+                justificacion_tardanza="   ",
+                tardanza_justificada=True,
+            )
+
+        self.assertEqual(ctx.exception.campo, "justificacion_tardanza")
+        self.assertIn("motivo del retraso", ctx.exception.mensaje)
+
+    def test_devolucion_tardia_exonerada_con_dano_aplica_solo_dano_y_genera_pdf(self):
+        prestamo = self._crear_prestamo()
+        fecha_tardia = prestamo.fecha_limite + timedelta(hours=4)
+
+        with (
+            patch.object(FotoChecklist._meta.get_field("imagen"), "storage", _ALMACENAMIENTO_FOTOS_TEST),
+            patch.object(Devolucion._meta.get_field("reporte"), "storage", _ALMACENAMIENTO_FOTOS_TEST),
+        ):
+            devolucion = registrar_devolucion(
+                prestamo_id=prestamo.id,
+                checklist_devolucion=[
+                    {"elemento": "Equipo", "estado": "dano_parcial", "observacion": "Carcasa rayada"}
+                ],
+                fotos_checklist=[crear_foto_checklist()],
+                realizado_por=self.gestor,
+                fecha_devolucion=fecha_tardia,
+                justificacion_tardanza="Cierre de campus por emergencia.",
+                tardanza_justificada=True,
+            )
+
+        self.assertEqual(devolucion.resultado["deduccion_tardanza"], 0)
+        self.assertEqual(devolucion.resultado["deduccion_dano"], 30)
+        self.assertEqual(devolucion.resultado["puntos_delta"], -30)
+        self.assertTrue(bool(devolucion.reporte))
+
+    def test_api_estimar_y_registrar_exoneracion_y_balance_puntos_en_tarjetas(self):
+        ahora = _proxima_entrega_en_horario()
+        material_2 = crear_material(
+            codigo_material="MAT-255-02",
+            tier_minimo_requerido="estandar",
+            bonificacion_tiempo=15,
+            deduccion_tardanza=10,
+        )
+
+        with patch("apps.prestamos.services.timezone.now", return_value=ahora):
+            prestamo_a_tiempo = self._crear_prestamo(self.material)
+            prestamo_tardio = self._crear_prestamo(material_2)
+
+            cliente_prest = self._cliente_autenticado(self.prestatario, ahora)
+            cliente_gestor = self._cliente_autenticado(self.gestor, ahora)
+
+            # Activos: balance_puntos debe ser None
+            mis_activos = cliente_prest.get("/api/prestamos/mis-prestamos/").json()
+            self.assertTrue(all(item["balance_puntos"] is None for item in mis_activos))
+
+            # Devolver el primero a tiempo (+15 pts)
+            registrar_devolucion(
+                prestamo_id=prestamo_a_tiempo.id,
+                checklist_devolucion=[{"elemento": "Equipo", "estado": "sin_cambios", "observacion": ""}],
+                realizado_por=self.gestor,
+                fecha_devolucion=ahora + timedelta(hours=2),
+            )
+
+        # Estimar el segundo con 1 día de tardanza y exoneración vía API
+        fecha_tardia = prestamo_tardio.fecha_limite + timedelta(hours=3)
+        with patch("apps.prestamos.services.timezone.now", return_value=fecha_tardia):
+            cliente_gestor = self._cliente_autenticado(self.gestor, fecha_tardia)
+            est = cliente_gestor.post(
+                f"/api/prestamos/{prestamo_tardio.id}/devolucion/estimar/",
+                data={
+                    "checklist": [{"elemento": "Equipo", "estado": "sin_cambios", "observacion": ""}],
+                    "justificacion_tardanza": "Autorizado por docente",
+                    "tardanza_justificada": True,
+                },
+                format="json",
+            )
+            self.assertEqual(est.status_code, 200, est.content)
+            self.assertEqual(est.json()["deduccion_tardanza"], 0)
+            self.assertEqual(est.json()["deduccion_tardanza_base"], 10)
+            self.assertTrue(est.json()["tardanza_justificada"])
+            self.assertEqual(est.json()["puntos_delta"], 0)
+
+            reg = cliente_gestor.post(
+                f"/api/prestamos/{prestamo_tardio.id}/devolucion/",
+                data={
+                    "checklist": json.dumps(
+                        [{"elemento": "Equipo", "estado": "sin_cambios", "observacion": ""}]
+                    ),
+                    "justificacion_tardanza": "Autorizado por docente",
+                    "tardanza_justificada": "true",
+                },
+                format="multipart",
+            )
+            self.assertEqual(reg.status_code, 201, reg.content)
+            self.assertEqual(reg.json()["puntos_delta"], 0)
+            self.assertTrue(reg.json()["tardanza_justificada"])
+
+            # Verificar balance_puntos en Mis Préstamos, Historial y Detalle (PRTCAD-255)
+            cliente_prest = self._cliente_autenticado(self.prestatario, fecha_tardia)
+            mis_lista = cliente_prest.get("/api/prestamos/mis-prestamos/").json()
+            por_id = {item["id"]: item for item in mis_lista}
+            self.assertEqual(por_id[prestamo_a_tiempo.id]["balance_puntos"], 15)
+            self.assertEqual(por_id[prestamo_tardio.id]["balance_puntos"], 0)
+
+            hist_lista = cliente_gestor.get("/api/prestamos/historial/").json()["results"]
+            hist_por_id = {item["id"]: item for item in hist_lista}
+            self.assertEqual(hist_por_id[prestamo_a_tiempo.id]["balance_puntos"], 15)
+            self.assertEqual(hist_por_id[prestamo_tardio.id]["balance_puntos"], 0)
+
+            detalle = cliente_gestor.get(f"/api/prestamos/{prestamo_tardio.id}/historial/").json()
+            self.assertEqual(detalle["balance_puntos"], 0)
+            self.assertTrue(detalle["tardanza_justificada"])
+            self.assertEqual(detalle["justificacion_tardanza"], "Autorizado por docente")
+            self.assertEqual(detalle["resultado_devolucion"]["deduccion_tardanza"], 0)
 

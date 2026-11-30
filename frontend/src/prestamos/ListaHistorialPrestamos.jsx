@@ -1,7 +1,7 @@
 import BadgeEstado from '../components/ui/BadgeEstado'
 import DetallePrestamo from '../components/prestamos/DetallePrestamo'
 import { esDevoluble } from '../constantes/devolucion'
-import { textoEstadoPrestamo } from './estadoPrestamo'
+import { obtenerResumenBalancePuntos, textoEstadoPrestamo } from './estadoPrestamo'
 import { obtenerPrestamoAdyacente } from './historialPrestamos'
 
 export default function ListaHistorialPrestamos({
@@ -44,6 +44,7 @@ export default function ListaHistorialPrestamos({
         const materialNombre = prestamo.material_snapshot?.nombre || prestamo.material_nombre
         const materialCodigo = prestamo.material_snapshot?.codigo_material || prestamo.material_codigo
         const codigoEjemplar = prestamo.instancia_snapshot?.codigo_ejemplar || prestamo.codigo_ejemplar
+        const balance = obtenerResumenBalancePuntos(prestamo)
 
         return (
           <article
@@ -112,6 +113,32 @@ export default function ListaHistorialPrestamos({
                   : '—'}
               </span>
             </div>
+            {balance && (
+              <div
+                className={`mt-2 flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs ${
+                  balance.tono === 'positivo'
+                    ? 'border-emerald-200 bg-emerald-50 dark:border-emerald-800/60 dark:bg-emerald-950/30'
+                    : balance.tono === 'negativo'
+                      ? 'border-red-200 bg-red-50 dark:border-red-800/60 dark:bg-red-950/30'
+                      : 'border-borde bg-superficie-alta/60'
+                }`}
+              >
+                <span className="font-semibold text-texto-suave">
+                  Balance ({balance.etiqueta})
+                </span>
+                <span
+                  className={`font-extrabold ${
+                    balance.tono === 'positivo'
+                      ? 'text-emerald-700 dark:text-emerald-300'
+                      : balance.tono === 'negativo'
+                        ? 'text-red-700 dark:text-red-300'
+                        : 'text-texto'
+                  }`}
+                >
+                  {balance.texto}
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="mt-4 pt-4 border-t border-borde flex items-center justify-between gap-2">

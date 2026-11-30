@@ -1,6 +1,10 @@
 import { useState } from 'react'
 
-import { ordenarPrestamos, textoEstadoPrestamo } from '../../prestamos/estadoPrestamo'
+import {
+  obtenerResumenBalancePuntos,
+  ordenarPrestamos,
+  textoEstadoPrestamo,
+} from '../../prestamos/estadoPrestamo'
 import { filtrarPrestamos } from '../../prestamos/filtroPrestamos'
 import BadgeEstado from '../ui/BadgeEstado'
 import Boton from '../ui/Boton'
@@ -67,6 +71,7 @@ export default function ListaPrestamos({
             const materialNombre = prestamo.material_snapshot?.nombre || prestamo.material_nombre
             const materialCodigo = prestamo.material_snapshot?.codigo_material || prestamo.material_codigo
             const codigoEjemplar = prestamo.instancia_snapshot?.codigo_ejemplar || prestamo.codigo_ejemplar
+            const balance = obtenerResumenBalancePuntos(prestamo)
 
             return (
               <article
@@ -120,6 +125,32 @@ export default function ListaPrestamos({
                         : '—'}
                     </dd>
                   </div>
+                  {balance && (
+                    <div
+                      className={`sm:col-span-2 flex items-center justify-between gap-2 rounded-xl border p-3 ${
+                        balance.tono === 'positivo'
+                          ? 'border-emerald-200 bg-emerald-50 dark:border-emerald-800/60 dark:bg-emerald-950/30'
+                          : balance.tono === 'negativo'
+                            ? 'border-red-200 bg-red-50 dark:border-red-800/60 dark:bg-red-950/30'
+                            : 'border-borde bg-superficie-alta/60'
+                      }`}
+                    >
+                      <dt className="text-xs font-semibold text-texto-suave">
+                        Balance de puntos ({balance.etiqueta})
+                      </dt>
+                      <dd
+                        className={`text-sm font-extrabold ${
+                          balance.tono === 'positivo'
+                            ? 'text-emerald-700 dark:text-emerald-300'
+                            : balance.tono === 'negativo'
+                              ? 'text-red-700 dark:text-red-300'
+                              : 'text-texto'
+                        }`}
+                      >
+                        {balance.texto}
+                      </dd>
+                    </div>
+                  )}
                 </dl>
 
                 <div className="mt-4 flex items-center justify-between gap-2 border-t border-borde pt-4">

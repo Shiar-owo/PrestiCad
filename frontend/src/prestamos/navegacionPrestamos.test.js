@@ -14,7 +14,7 @@ describe('obtenerOpcionesGestionPrestamos', () => {
       'Registrar Devolución',
       'Reservas',
       'Historial de Préstamos',
-      'Reportes',
+      'Reportes de daños',
     ])
   })
 
@@ -26,7 +26,7 @@ describe('obtenerOpcionesGestionPrestamos', () => {
       'Registrar Devolución',
       'Reservas',
       'Historial de Préstamos',
-      'Reportes',
+      'Reportes de daños',
     ])
   })
 

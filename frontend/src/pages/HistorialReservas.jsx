@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { CalendarDays, Package, Search } from 'lucide-react'
+import { Link } from 'react-router'
 
 import { api } from '../api/client'
+import SelectorPrestatario from '../components/prestamos/SelectorPrestatario'
 import BadgeEstado from '../components/ui/BadgeEstado'
 import Boton from '../components/ui/Boton'
 import ErrorAlerta from '../components/ui/ErrorAlerta'
@@ -20,6 +22,10 @@ const ESTADOS = [
 
 function campoClase() {
   return 'mt-1 w-full rounded-lg border border-borde bg-white px-3 py-2 text-sm text-texto shadow-xs focus:border-acento-500 focus:outline-none focus:ring-2 focus:ring-acento-500/20 dark:bg-superficie'
+}
+
+function sanitizarNombre(valor) {
+  return valor.replace(/[^\p{L}\s]/gu, '')
 }
 
 function valorMotivo(reserva) {
@@ -52,8 +58,8 @@ export default function HistorialReservas() {
     if (dni.trim()) params.set('dni', dni.trim())
     if (nombre.trim()) params.set('nombre', nombre.trim())
     if (material.trim()) params.set('material', material.trim())
-    if (fechaDesde) params.set('fecha_desde', fechaDesde)
-    if (fechaHasta) params.set('fecha_hasta', fechaHasta)
+    if (fechaDesde) params.set('recojo_desde', fechaDesde)
+    if (fechaHasta) params.set('recojo_hasta', fechaHasta)
     api.get(`/reservas/historial/?${params.toString()}`)
       .then((datos) => {
         if (!Array.isArray(datos?.results) || !Number.isInteger(datos?.count)) throw new Error('Respuesta inválida')
@@ -70,6 +76,18 @@ export default function HistorialReservas() {
     setPagina(1)
   }
 
+  const hayFiltros = estado !== 'todos' || dni || nombre || material || fechaDesde || fechaHasta
+
+  function limpiarFiltros() {
+    setEstado('todos')
+    setDni('')
+    setNombre('')
+    setMaterial('')
+    setFechaDesde('')
+    setFechaHasta('')
+    setPagina(1)
+  }
+
   const reservas = consulta.datos?.results || []
   const total = consulta.datos?.count || 0
 
@@ -82,7 +100,7 @@ export default function HistorialReservas() {
 
       <Tarjeta className="space-y-4 p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borde pb-3">
-          <div><h3 className="text-base font-bold text-texto">Filtrar historial</h3><p className="mt-0.5 text-xs text-texto-suave">Busca por estado, prestatario, material y fecha de solicitud.</p></div>
+          <div><h3 className="text-base font-bold text-texto">Filtrar historial</h3><p className="mt-0.5 text-xs text-texto-suave">Busca por estado, prestatario, material y rango de recojo programado.</p></div>
           <span className="rounded-full bg-superficie-alta px-3 py-1 text-xs font-semibold text-texto-suave">{total} reservas</span>
         </div>
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -91,22 +109,50 @@ export default function HistorialReservas() {
               {ESTADOS.map(([valor, etiqueta]) => <option key={valor} value={valor}>{etiqueta}</option>)}
             </select>
           </label>
-          <label className="text-xs font-semibold text-texto">DNI del prestatario
-            <input value={dni} onChange={(e) => cambiarFiltro(setDni, e.target.value)} className={campoClase()} inputMode="numeric" placeholder="Buscar por DNI" />
-          </label>
-          <label className="text-xs font-semibold text-texto">Nombre del prestatario
-            <input value={nombre} onChange={(e) => cambiarFiltro(setNombre, e.target.value)} className={campoClase()} placeholder="Nombre o apellido" />
-          </label>
+          <SelectorPrestatario
+            incluirInactivos
+            etiqueta="DNI del prestatario"
+            valor={dni}
+            ayuda="Escribe el DNI para elegir a la persona y filtrar sus reservas."
+            controlClassName="h-10 py-0"
+            onCambio={(valor) => {
+              cambiarFiltro(setDni, valor)
+              if (nombre) setNombre('')
+            }}
+            onSeleccionar={(prestatario) => {
+              cambiarFiltro(setDni, prestatario.dni)
+              setNombre('')
+            }}
+          />
+          <SelectorPrestatario
+            modo="nombre"
+            incluirInactivos
+            etiqueta="Nombre del prestatario"
+            valor={nombre}
+            ayuda="Escribe un nombre y elige a la persona para filtrar sus reservas."
+            controlClassName="h-10 py-0"
+            onCambio={(valor) => {
+              cambiarFiltro(setNombre, sanitizarNombre(valor))
+              if (dni) setDni('')
+            }}
+            onSeleccionar={(prestatario) => {
+              cambiarFiltro(setNombre, prestatario.nombre_completo)
+              setDni('')
+            }}
+          />
           <label className="text-xs font-semibold text-texto">Material
             <div className="relative"><Search aria-hidden="true" className="absolute left-3 top-3 size-4 text-texto-suave" /><input value={material} onChange={(e) => cambiarFiltro(setMaterial, e.target.value)} className={`${campoClase()} pl-9`} placeholder="Nombre o código" /></div>
           </label>
-          <label className="text-xs font-semibold text-texto">Solicitada desde
+          <label className="text-xs font-semibold text-texto">Recojo desde
             <input type="date" value={fechaDesde} onChange={(e) => cambiarFiltro(setFechaDesde, e.target.value)} className={campoClase()} />
           </label>
-          <label className="text-xs font-semibold text-texto">Solicitada hasta
+          <label className="text-xs font-semibold text-texto">Recojo hasta
             <input type="date" value={fechaHasta} onChange={(e) => cambiarFiltro(setFechaHasta, e.target.value)} className={campoClase()} />
           </label>
         </div>
+        {hayFiltros && <div className="flex justify-end">
+          <Boton variante="secundario" tamanio="pequeno" onClick={limpiarFiltros}>Limpiar filtros</Boton>
+        </div>}
       </Tarjeta>
 
       {consulta.error && <ErrorAlerta mensaje={consulta.error} />}
@@ -139,6 +185,16 @@ export default function HistorialReservas() {
                   {reserva.justificacion && <p className="rounded-xl bg-superficie-alta/50 p-3 text-sm text-texto"><span className="font-semibold">Justificación: </span>{reserva.justificacion}</p>}
                   {motivo && <p className="rounded-xl bg-red-50 p-3 text-sm text-red-800 dark:bg-red-950/30 dark:text-red-200">{motivo}</p>}
                   {reserva.es_excepcion && <p className="inline-flex items-center gap-2 text-xs font-semibold text-amber-800 dark:text-amber-300"><CalendarDays aria-hidden="true" className="size-4" />Solicitud por excepción académica</p>}
+                  {reserva.penalizacion_reserva && <p className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">
+                    La persona perdió <strong>{reserva.penalizacion_reserva.puntos_perdidos} puntos</strong> por un problema relacionado con esta reserva.
+                    {reserva.penalizacion_reserva.fecha && <> Fecha: {formatearFechaReserva(reserva.penalizacion_reserva.fecha)}.</>}
+                  </p>}
+                  {reserva.prestamo_id && <Link
+                    to={`/panel/historial?prestamoId=${encodeURIComponent(reserva.prestamo_id)}`}
+                    className="inline-flex items-center rounded-lg border border-acento-300 px-3 py-2 text-sm font-semibold text-acento-800 transition-colors hover:bg-acento-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-acento-600 dark:border-acento-700 dark:text-acento-300 dark:hover:bg-acento-900/30"
+                  >
+                    Ver préstamo asociado (ID de Préstamo: #{reserva.prestamo_id})
+                  </Link>}
                 </Tarjeta>
               </li>
             )

@@ -116,6 +116,14 @@ export default function SeleccionarPrestamoDevolucion() {
     setPagina(1)
   }
 
+  function limpiarFiltros() {
+    setEstado('devoluble')
+    setDniEntrada('')
+    setNombreEntrada('')
+    setDniFiltro('')
+    setPagina(1)
+  }
+
   return (
     <section aria-label="Registrar devolución" aria-busy={consulta.cargando} className="mx-auto w-full max-w-6xl">
       <header className="mb-6 flex flex-col gap-4 rounded-2xl border border-borde bg-gradient-to-r from-superficie via-superficie to-acento-50 p-5 shadow-sm sm:flex-row sm:items-center sm:p-6 dark:to-superficie-alta">
@@ -145,6 +153,7 @@ export default function SeleccionarPrestamoDevolucion() {
           <Campo
             etiqueta="Estado del préstamo"
             opciones={OPCIONES_ESTADO_PENDIENTE}
+            controlClassName="h-10 py-0"
             valor={estado}
             onCambio={(evento) => {
               setEstado(evento.target.value)
@@ -157,6 +166,7 @@ export default function SeleccionarPrestamoDevolucion() {
               incluirInactivos
               valor={nombreEntrada}
               etiqueta="Buscar por nombre"
+              controlClassName="h-10 py-0"
               ayuda="Escribe un nombre y elige al prestatario; las opciones muestran su DNI."
               onCambio={(valor) => {
                 setNombreEntrada(valor)
@@ -174,6 +184,7 @@ export default function SeleccionarPrestamoDevolucion() {
               incluirInactivos
               valor={dniEntrada}
               etiqueta="Buscar por DNI"
+              controlClassName="h-10 py-0"
               ayuda="Escribe el DNI para elegir al prestatario o completa los 8 dígitos."
               onCambio={(valor) => {
                 setDniEntrada(valor)
@@ -186,23 +197,15 @@ export default function SeleccionarPrestamoDevolucion() {
               }}
               onSeleccionar={(prestatario) => seleccionarPrestatario(prestatario, 'dni')}
             />
-            {dniFiltro && (
-              <Boton
-                variante="secundario"
-                tipo="button"
-                className="w-fit"
-                onClick={() => {
-                  setDniEntrada('')
-                  setNombreEntrada('')
-                  setDniFiltro('')
-                  setPagina(1)
-                }}
-              >
-                Quitar filtro de prestatario
-              </Boton>
-            )}
           </div>
         </div>
+        {(estado !== 'devoluble' || dniFiltro || dniEntrada || nombreEntrada) && (
+          <div className="flex justify-end">
+            <Boton variante="secundario" tipo="button" tamanio="pequeno" onClick={limpiarFiltros}>
+              Limpiar filtros
+            </Boton>
+          </div>
+        )}
       </Tarjeta>
 
       {consulta.cargando && consulta.datos && (

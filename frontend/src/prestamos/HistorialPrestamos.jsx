@@ -18,6 +18,7 @@ import Campo from '../components/ui/Campo'
 import Skeleton from '../components/ui/Skeleton'
 import ErrorAlerta from '../components/ui/ErrorAlerta'
 import EstadoVacio from '../components/ui/EstadoVacio'
+import Tarjeta from '../components/ui/Tarjeta'
 
 const CONSULTA_INICIAL = { cargando: true, error: '', datos: null }
 
@@ -33,6 +34,10 @@ export default function HistorialPrestamos() {
   const [searchParams, setSearchParams] = useSearchParams()
   const dniInicialUrl = normalizarDniUrl(searchParams.get('dni'))
   const nombreInicialUrl = dniInicialUrl ? '' : (searchParams.get('nombre') || '').trim()
+  const prestamoIdParametro = Number(searchParams.get('prestamoId'))
+  const prestamoIdUrl = Number.isInteger(prestamoIdParametro) && prestamoIdParametro > 0
+    ? prestamoIdParametro
+    : null
   const [estado, setEstado] = useState('todos')
   const [nombreEntrada, setNombreEntrada] = useState(nombreInicialUrl)
   const [nombreFiltro, setNombreFiltro] = useState(nombreInicialUrl)
@@ -43,7 +48,9 @@ export default function HistorialPrestamos() {
   const [pagina, setPagina] = useState(1)
   const [intento, setIntento] = useState(0)
   const [consulta, setConsulta] = useState(CONSULTA_INICIAL)
-  const [prestamoSeleccionado, setPrestamoSeleccionado] = useState(null)
+  const [prestamoSeleccionado, setPrestamoSeleccionado] = useState(
+    () => (prestamoIdUrl ? { id: prestamoIdUrl } : null),
+  )
   const navegacionPendiente = useRef('')
   const ultimaQueryRef = useRef(searchParams.toString())
 
@@ -64,14 +71,14 @@ export default function HistorialPrestamos() {
     ultimaQueryRef.current = queryActual
     const dniUrl = normalizarDniUrl(searchParams.get('dni'))
     const nombreUrl = dniUrl ? '' : (searchParams.get('nombre') || '').trim()
-    setPrestamoSeleccionado(null)
+    setPrestamoSeleccionado(prestamoIdUrl ? { id: prestamoIdUrl } : null)
     navegacionPendiente.current = ''
     setDniEntrada(dniUrl)
     setDniFiltro(dniUrl)
     setNombreEntrada(nombreUrl)
     setNombreFiltro(nombreUrl)
     setPagina(1)
-  }, [queryActual, searchParams])
+  }, [queryActual, searchParams, prestamoIdUrl])
 
   useEffect(() => {
     if (dniFiltro) return undefined
@@ -132,22 +139,17 @@ export default function HistorialPrestamos() {
     }
   }, [estado, pagina, dniFiltro, nombreFiltro, fechaDesde, fechaHasta, intento, rangoFechasInvalido])
 
-  function limpiarFiltroPrestatario() {
+  function limpiarFiltros() {
     setPrestamoSeleccionado(null)
     navegacionPendiente.current = ''
+    setEstado('todos')
     setNombreEntrada('')
     setNombreFiltro('')
     setDniEntrada('')
     setDniFiltro('')
-    sincronizarUrl({ dni: '', nombre: '' })
-    setPagina(1)
-  }
-
-  function limpiarFechas() {
-    setPrestamoSeleccionado(null)
-    navegacionPendiente.current = ''
     setFechaDesde('')
     setFechaHasta('')
+    sincronizarUrl({ dni: '', nombre: '' })
     setPagina(1)
   }
 
@@ -179,6 +181,17 @@ export default function HistorialPrestamos() {
     setPagina((actual) => actual + (direccion === 'anterior' ? -1 : 1))
   }
 
+  function seleccionarPrestamo(prestamo) {
+    setPrestamoSeleccionado(prestamo)
+    if (!prestamo && prestamoIdUrl) {
+      const parametros = new URLSearchParams(searchParams)
+      parametros.delete('prestamoId')
+      const texto = parametros.toString()
+      ultimaQueryRef.current = texto
+      setSearchParams(parametros, { replace: true })
+    }
+  }
+
   const count = consulta.datos?.count ?? 0
   const next = consulta.datos?.next ?? null
   const previous = consulta.datos?.previous ?? null
@@ -194,116 +207,110 @@ export default function HistorialPrestamos() {
         </p>
       </header>
 
-      <div className="my-4 grid gap-4 md:grid-cols-2 xl:grid-cols-[14rem_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] xl:items-start">
-        <FiltroPrestamos estado={estado} onCambiar={cambiarEstado} />
-        <div className="grid gap-2 md:pl-2 xl:pl-3">
-          <SelectorPrestatario
-            modo="nombre"
-            incluirInactivos
-            etiqueta="Buscar por nombre"
-            valor={nombreEntrada}
-            ayuda="Escribe un nombre para elegir al prestatario; las opciones muestran su DNI."
-            onCambio={(valor) => {
-              setPrestamoSeleccionado(null)
-              navegacionPendiente.current = ''
-              setNombreEntrada(valor)
-              if (dniFiltro || dniEntrada) {
-                setDniEntrada('')
-                setDniFiltro('')
-                sincronizarUrl({ dni: '', nombre: valor.trim() })
-              } else if (!valor.trim() && nombreFiltro) {
-                setNombreFiltro('')
-                sincronizarUrl({ dni: '', nombre: '' })
-              }
-              setPagina(1)
-            }}
-            onSeleccionar={(prestatario) => {
-              setPrestamoSeleccionado(null)
-              navegacionPendiente.current = ''
-              setNombreEntrada(prestatario.nombre_completo)
-              setNombreFiltro('')
-              setDniEntrada(prestatario.dni)
-              setDniFiltro(prestatario.dni)
-              sincronizarUrl({ dni: prestatario.dni, nombre: '' })
-              setPagina(1)
-            }}
-          />
+      <Tarjeta className="my-4 space-y-4 p-5 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borde pb-3">
+          <div>
+            <h3 className="text-base font-bold text-texto">Filtrar historial</h3>
+            <p className="mt-0.5 text-xs text-texto-suave">Busca por estado, prestatario y fecha de entrega.</p>
+          </div>
+          <span className="rounded-full bg-superficie-alta px-3 py-1 text-xs font-semibold text-texto-suave">
+            {count} {count === 1 ? 'préstamo' : 'préstamos'}
+          </span>
         </div>
-        <div className="grid gap-2">
-          <SelectorPrestatario
-            incluirInactivos
-            valor={dniEntrada}
-            etiqueta="Buscar por DNI"
-            ayuda="Escribe el DNI para elegir un prestatario y filtrar sus préstamos."
-            onCambio={(valor) => {
-              setPrestamoSeleccionado(null)
-              navegacionPendiente.current = ''
-              setDniEntrada(valor)
-              if (dniFiltro) {
-                setDniFiltro('')
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <FiltroPrestamos estado={estado} onCambiar={cambiarEstado} className="w-full" controlClassName="h-10 py-0" />
+          <div className="grid gap-2">
+            <SelectorPrestatario
+              modo="nombre"
+              incluirInactivos
+              etiqueta="Buscar por nombre"
+              valor={nombreEntrada}
+              controlClassName="h-10 py-0"
+              ayuda="Escribe un nombre para elegir al prestatario; las opciones muestran su DNI."
+              onCambio={(valor) => {
+                setPrestamoSeleccionado(null)
+                navegacionPendiente.current = ''
+                setNombreEntrada(valor)
+                if (dniFiltro || dniEntrada) {
+                  setDniEntrada('')
+                  setDniFiltro('')
+                  sincronizarUrl({ dni: '', nombre: valor.trim() })
+                } else if (!valor.trim() && nombreFiltro) {
+                  setNombreFiltro('')
+                  sincronizarUrl({ dni: '', nombre: '' })
+                }
+                setPagina(1)
+              }}
+              onSeleccionar={(prestatario) => {
+                setPrestamoSeleccionado(null)
+                navegacionPendiente.current = ''
+                setNombreEntrada(prestatario.nombre_completo)
+                setNombreFiltro('')
+                setDniEntrada(prestatario.dni)
+                setDniFiltro(prestatario.dni)
+                sincronizarUrl({ dni: prestatario.dni, nombre: '' })
+                setPagina(1)
+              }}
+            />
+          </div>
+          <div className="grid gap-2">
+            <SelectorPrestatario
+              incluirInactivos
+              valor={dniEntrada}
+              etiqueta="Buscar por DNI"
+              controlClassName="h-10 py-0"
+              ayuda="Escribe el DNI para elegir un prestatario y filtrar sus préstamos."
+              onCambio={(valor) => {
+                setPrestamoSeleccionado(null)
+                navegacionPendiente.current = ''
+                setDniEntrada(valor)
+                if (dniFiltro) {
+                  setDniFiltro('')
+                  setNombreEntrada('')
+                  setNombreFiltro('')
+                  sincronizarUrl({ dni: '', nombre: '' })
+                }
+                setPagina(1)
+              }}
+              onSeleccionar={(prestatario) => {
+                setPrestamoSeleccionado(null)
+                navegacionPendiente.current = ''
                 setNombreEntrada('')
                 setNombreFiltro('')
-                sincronizarUrl({ dni: '', nombre: '' })
-              }
-              setPagina(1)
-            }}
-            onSeleccionar={(prestatario) => {
-              setPrestamoSeleccionado(null)
-              navegacionPendiente.current = ''
-              setNombreEntrada('')
-              setNombreFiltro('')
-              setDniEntrada(prestatario.dni)
-              setDniFiltro(prestatario.dni)
-              sincronizarUrl({ dni: prestatario.dni, nombre: '' })
-              setPagina(1)
-            }}
-          />
+                setDniEntrada(prestatario.dni)
+                setDniFiltro(prestatario.dni)
+                sincronizarUrl({ dni: prestatario.dni, nombre: '' })
+                setPagina(1)
+              }}
+            />
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 xl:col-span-3">
+            <Campo
+              etiqueta="Desde"
+              tipo="date"
+              valor={fechaDesde}
+              max={fechaHasta || undefined}
+              onCambio={(evento) => cambiarFecha(setFechaDesde, evento.target.value)}
+              ayuda="Fecha inicial de entrega."
+            />
+            <Campo
+              etiqueta="Hasta"
+              tipo="date"
+              valor={fechaHasta}
+              min={fechaDesde || undefined}
+              onCambio={(evento) => cambiarFecha(setFechaHasta, evento.target.value)}
+              ayuda="Fecha final de entrega."
+            />
+          </div>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2 xl:col-span-3">
-          <Campo
-            etiqueta="Desde"
-            tipo="date"
-            valor={fechaDesde}
-            max={fechaHasta || undefined}
-            onCambio={(evento) => cambiarFecha(setFechaDesde, evento.target.value)}
-            ayuda="Fecha inicial de entrega."
-          />
-          <Campo
-            etiqueta="Hasta"
-            tipo="date"
-            valor={fechaHasta}
-            min={fechaDesde || undefined}
-            onCambio={(evento) => cambiarFecha(setFechaHasta, evento.target.value)}
-            ayuda="Fecha final de entrega."
-          />
-        </div>
-        {(dniFiltro || nombreFiltro || fechaDesde || fechaHasta) && (
-          <div className="flex flex-wrap gap-2 md:col-span-2 xl:col-span-4">
-            {(dniFiltro || nombreFiltro) && (
-              <Boton
-                variante="secundario"
-                tipo="button"
-                tamanio="pequeno"
-                className="w-fit"
-                onClick={limpiarFiltroPrestatario}
-              >
-                Quitar filtro de prestatario
-              </Boton>
-            )}
-            {(fechaDesde || fechaHasta) && (
-              <Boton
-                variante="secundario"
-                tipo="button"
-                tamanio="pequeno"
-                className="w-fit"
-                onClick={limpiarFechas}
-              >
-                Limpiar fechas
-              </Boton>
-            )}
+        {(dniFiltro || dniEntrada || nombreFiltro || nombreEntrada || fechaDesde || fechaHasta || estado !== 'todos') && (
+          <div className="flex justify-end">
+            <Boton variante="secundario" tipo="button" tamanio="pequeno" onClick={limpiarFiltros}>
+              Limpiar filtros
+            </Boton>
           </div>
         )}
-      </div>
+      </Tarjeta>
 
       {consulta.cargando && !consulta.datos && !prestamoSeleccionado ? (
         <div className="mt-4 space-y-3" role="status" aria-live="polite">
@@ -347,7 +354,7 @@ export default function HistorialPrestamos() {
             <ListaHistorialPrestamos
               prestamos={results}
               seleccionado={prestamoSeleccionado}
-              onSeleccionar={setPrestamoSeleccionado}
+              onSeleccionar={seleccionarPrestamo}
               onAnteriorPagina={() => cambiarPaginaDesdeDetalle('anterior')}
               onSiguientePagina={() => cambiarPaginaDesdeDetalle('siguiente')}
               hayPaginaAnterior={Boolean(previous)}

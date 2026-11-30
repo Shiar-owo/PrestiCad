@@ -11,11 +11,16 @@ from django.utils import timezone
 from apps.inventario import services as inventario_services
 from apps.inventario.models import InstanciaMaterial, Material
 from apps.prestamos.models import Devolucion, FotoChecklist, Prestamo
+from apps.prestamos.services import _generar_reporte_de_dano
 from apps.reservas import services as reservas_services
 from apps.reservas.constants import DIAS_LABORABLES
 from apps.reservas.models import DiaNoLaborable, Reserva
-from apps.usuarios.models import Usuario
-from apps.usuarios.services import puntaje_reputacion_ajustado, tier_por_puntaje
+from apps.usuarios.models import TransaccionReputacion, Usuario
+from apps.usuarios.services import (
+    actualizar_reputacion,
+    puntaje_reputacion_ajustado,
+    tier_por_puntaje,
+)
 
 
 PRESTAMOS = (
@@ -85,6 +90,48 @@ class Command(BaseCommand):
             .order_by("email")
             .first()
         )
+
+    @staticmethod
+    def _asegurar_penalizacion_reserva_demo(reserva):
+        if reserva.estado != "cancelada_por_vencimiento":
+            return
+        existe = TransaccionReputacion.objects.filter(
+            usuario_id=reserva.usuario_id,
+            reserva_id=str(reserva.pk),
+            tipo="sancion_reserva_vencida",
+            puntos_delta__lt=0,
+        ).exists()
+        if existe:
+            return
+        puntos = abs(getattr(settings, "RESERVA_PENALIZACION_PUNTOS", 20))
+        if puntos == 0:
+            return
+        actualizar_reputacion(
+            reserva.usuario,
+            -puntos,
+            tipo="sancion_reserva_vencida",
+            puntos_solicitados=-puntos,
+            reserva_id=str(reserva.pk),
+            descripcion=(
+                f"Sanción por reserva expirada #{reserva.pk} "
+                f"({reserva.material.nombre})"
+            ),
+            fecha=reserva.updated_at,
+        )
+
+    @staticmethod
+    def _asegurar_reporte_dano_demo(prestamo):
+        devolucion = Devolucion.objects.filter(prestamo=prestamo).first()
+        if not devolucion or (devolucion.resultado or {}).get("dano") == "sin_cambios":
+            return
+        if devolucion.reporte:
+            try:
+                if devolucion.reporte.size > len(PDF_DEMO):
+                    return
+            except OSError:
+                pass
+            devolucion.reporte.delete(save=False)
+        _generar_reporte_de_dano(devolucion)
 
     def _cargar_prestamos(self, gestor):
         creados = 0
@@ -225,6 +272,7 @@ class Command(BaseCommand):
                 checklist_inicial__0__observacion=justificacion,
             ).first()
             if existente:
+                self._asegurar_reporte_dano_demo(existente)
                 prestamos_historial.append((existente, material, usuario))
                 continue
 
@@ -266,18 +314,12 @@ class Command(BaseCommand):
                 "estado": etiqueta_dano[0],
                 "observacion": etiqueta_dano[1],
             }]
-            reporte = None
-            if dano != "sin_cambios":
-                reporte = SimpleUploadedFile(
-                    "reporte_dano_demo.pdf", PDF_DEMO, content_type="application/pdf"
-                )
             Devolucion.objects.create(
                 prestamo=prestamo,
                 realizado_por=gestor,
                 fecha_devolucion=fecha_devolucion,
                 checklist_devolucion=checklist_final,
                 resultado=resultado,
-                reporte=reporte,
             )
             for fase in ("inicial", "final"):
                 FotoChecklist.objects.create(
@@ -287,6 +329,7 @@ class Command(BaseCommand):
                     elemento="Estado general",
                     imagen=self._foto_checklist(material),
                 )
+            self._asegurar_reporte_dano_demo(prestamo)
             prestamos_historial.append((prestamo, material, usuario))
             creados_prestamos += 1
             if dano != "sin_cambios":
@@ -330,11 +373,13 @@ class Command(BaseCommand):
                 raise CommandError(f"No se pudo resolver el registro histórico de {codigo}.")
             usuarios_usados.add(usuario_pasado.pk)
             justificacion = f"[DEMO-HISTORIAL] {estado} {codigo}."
-            if Reserva.objects.filter(justificacion=justificacion).exists():
+            reserva_existente = Reserva.objects.filter(justificacion=justificacion).first()
+            if reserva_existente:
+                self._asegurar_penalizacion_reserva_demo(reserva_existente)
                 continue
             fecha = dias[-indice]
             inicio = timezone.make_aware(datetime.combine(fecha, time(13, 0)))
-            Reserva.objects.create(
+            reserva_historial = Reserva.objects.create(
                 usuario=usuario_pasado,
                 material=material_pasado,
                 justificacion=justificacion,
@@ -348,6 +393,7 @@ class Command(BaseCommand):
                 fecha_limite_recojo=inicio - timedelta(days=1) if estado in ("cancelada", "cancelada_por_vencimiento") else None,
                 motivo_cancelacion=(motivo if estado in ("cancelada", "cancelada_por_vencimiento") else ""),
             )
+            self._asegurar_penalizacion_reserva_demo(reserva_historial)
             creadas_reservas += 1
 
         return creados_prestamos, creadas_reservas

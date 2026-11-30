@@ -3,6 +3,7 @@ import { CalendarDays, Package, Search } from 'lucide-react'
 import { Link } from 'react-router'
 
 import { api } from '../api/client'
+import SelectorPrestatario from '../components/prestamos/SelectorPrestatario'
 import BadgeEstado from '../components/ui/BadgeEstado'
 import Boton from '../components/ui/Boton'
 import ErrorAlerta from '../components/ui/ErrorAlerta'
@@ -21,6 +22,10 @@ const ESTADOS = [
 
 function campoClase() {
   return 'mt-1 w-full rounded-lg border border-borde bg-white px-3 py-2 text-sm text-texto shadow-xs focus:border-acento-500 focus:outline-none focus:ring-2 focus:ring-acento-500/20 dark:bg-superficie'
+}
+
+function sanitizarNombre(valor) {
+  return valor.replace(/[^\p{L}\s]/gu, '')
 }
 
 function valorMotivo(reserva) {
@@ -104,12 +109,37 @@ export default function HistorialReservas() {
               {ESTADOS.map(([valor, etiqueta]) => <option key={valor} value={valor}>{etiqueta}</option>)}
             </select>
           </label>
-          <label className="text-xs font-semibold text-texto">DNI del prestatario
-            <input value={dni} onChange={(e) => cambiarFiltro(setDni, e.target.value)} className={campoClase()} inputMode="numeric" placeholder="Buscar por DNI" />
-          </label>
-          <label className="text-xs font-semibold text-texto">Nombre del prestatario
-            <input value={nombre} onChange={(e) => cambiarFiltro(setNombre, e.target.value)} className={campoClase()} placeholder="Nombre o apellido" />
-          </label>
+          <SelectorPrestatario
+            incluirInactivos
+            etiqueta="DNI del prestatario"
+            valor={dni}
+            ayuda="Escribe el DNI para elegir a la persona y filtrar sus reservas."
+            controlClassName="h-10 py-0"
+            onCambio={(valor) => {
+              cambiarFiltro(setDni, valor)
+              if (nombre) setNombre('')
+            }}
+            onSeleccionar={(prestatario) => {
+              cambiarFiltro(setDni, prestatario.dni)
+              setNombre('')
+            }}
+          />
+          <SelectorPrestatario
+            modo="nombre"
+            incluirInactivos
+            etiqueta="Nombre del prestatario"
+            valor={nombre}
+            ayuda="Escribe un nombre y elige a la persona para filtrar sus reservas."
+            controlClassName="h-10 py-0"
+            onCambio={(valor) => {
+              cambiarFiltro(setNombre, sanitizarNombre(valor))
+              if (dni) setDni('')
+            }}
+            onSeleccionar={(prestatario) => {
+              cambiarFiltro(setNombre, prestatario.nombre_completo)
+              setDni('')
+            }}
+          />
           <label className="text-xs font-semibold text-texto">Material
             <div className="relative"><Search aria-hidden="true" className="absolute left-3 top-3 size-4 text-texto-suave" /><input value={material} onChange={(e) => cambiarFiltro(setMaterial, e.target.value)} className={`${campoClase()} pl-9`} placeholder="Nombre o código" /></div>
           </label>

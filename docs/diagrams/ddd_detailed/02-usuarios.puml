@@ -57,28 +57,24 @@ class Usuario <<Aggregate Root>> {
   nombre : String
   apellido : String
   email : Email {unique}
-  __ Estado y Afiliación __
+  __ Estado, Afiliación y Contacto __
   -tipo : TipoUsuario
   -estado : EstadoUsuario
   -contacto : DatosContacto
   rol_id : Integer (FK Rol)
-  __ Reputación (sincronizada por BC Reputación) __
-  reputacion_puntaje : Integer [-350..350]
-  reputacion_tier : Tier
   __ Metadata __
   created_at : DateTime
   updated_at : DateTime
   --
-  +registrar(datos) : Usuario
-  +actualizarPerfil(datos) : Usuario
-  +cambiarRol(nuevoRol) : Usuario
-  +cambiarEstado(nuevoEstado) : Usuario
+  +actualizarPerfil(datos) : void
+  +cambiarRol(nuevoRol) : void
+  +cambiarEstado(nuevoEstado) : void
   +estaActivo() : Boolean
 }
 
 class Rol <<Entity>> {
   --
-  __ Identidad __
+  __ Catálogo de Referencia (PROTECT) __
   id : Integer
   -nombre : NombreRol {unique}
   descripcion : String
@@ -86,12 +82,11 @@ class Rol <<Entity>> {
 
 class Credencial <<Entity>> {
   --
-  __ Identidad __
+  __ Entidad Interna (1:1 CASCADE) __
   id : Integer
   usuario_id : Integer {1:1}
   email : Email {unique}
-  __ Seguridad __
-  password_hash : String
+  password_hash : String (PBKDF2)
   failed_attempts : Integer
   locked_until : DateTime
   --
@@ -133,12 +128,12 @@ class DatosContacto <<Value Object>> {
 ' RELACIONES
 ' ============================================================
 
-Usuario "1" *-- "1" Credencial : autentica con >
-Usuario "0..*" --> "1" Rol : tiene rol >
-Rol *-- NombreRol
-Usuario *-- TipoUsuario
-Usuario *-- EstadoUsuario
-Usuario *-- DatosContacto
+Usuario "1" *-- "1" Credencial : posee >
+Usuario "0..*" --> "1" Rol : asigna rol >
+Rol "1" *-- "1" NombreRol
+Usuario "1" *-- "1" TipoUsuario
+Usuario "1" *-- "1" EstadoUsuario
+Usuario "1" *-- "1" DatosContacto
 
 ' ============================================================
 ' REGLAS DE NEGOCIO
@@ -147,17 +142,18 @@ Usuario *-- DatosContacto
 note top of Usuario
   <b>Identidad y Acceso — BC Genérico (HU01, HU02, HU03)</b>
   ═══════════════════════════════════════════════════════
-  • Registro público exige correo institucional `@unsa.edu.pe`,
-    DNI único (8 dígitos) y teléfono obligatorio normalizado a E.164.
+  • Registro público exige correo `@unsa.edu.pe`, DNI único
+    (8 dígitos) y teléfono obligatorio normalizado a E.164.
   • Alta administrativa (Admin) permite crear cuentas con rol
     elegible y dominio distinto previa confirmación.
-  • Un administrador NO puede modificar su propio rol ni desactivarse.
-  • No se permite eliminar/inactivar si existen préstamos activos.
+  • Un administrador NO puede cambiar su propio rol ni desactivarse.
+  • No se permite inactivar cuentas con préstamos activos.
   ───────────────────────────────────────────────────────
-  <b>Separación de responsabilidades:</b>
-  • El cálculo de puntaje, tope semanal, cambio de Tier y el log
-    `TransaccionReputacion` pertenecen al BC <b>Reputación</b>.
-  • Los límites de cupos activos se consultan a Préstamos y Reservas.
+  <b>Frontera con BC Reputación (`apps/usuarios`):</b>
+  • Conceptualmente, puntaje, Tier, tope semanal y log de auditoría
+    pertenecen al BC <b>Reputación</b> (`EstadoReputacionUsuario`, 1:1).
+  • En PostgreSQL, `reputacion_puntaje` y `reputacion_tier` se
+    materializan en la tabla `usuarios_usuario` por rendimiento.
 end note
 
 note right of Credencial
@@ -166,8 +162,8 @@ note right of Credencial
   • Contraseñas hasheadas con Django PBKDF2.
   • Bloqueo temporal de <b>15 minutos</b> tras
     <b>5 intentos fallidos</b> consecutivos.
-  • Sesión basada en cookies HTTP-only con
-    expiración por inactividad (<b>30 min</b>).
+  • Sesión por cookies HTTP-only con expiración
+    por inactividad de <b>30 minutos</b>.
 end note
 
 @enduml

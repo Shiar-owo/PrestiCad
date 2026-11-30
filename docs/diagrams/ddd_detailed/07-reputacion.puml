@@ -53,38 +53,38 @@ skinparam arrow {
 }
 
 ' ============================================================
-' ESTADO DE REPUTACIÓN, AUDITORÍA Y SERVICIO DE DOMINIO
+' AGREGADOS, OBJETOS DE VALOR Y SERVICIO DE DOMINIO
 ' ============================================================
 
 class EstadoReputacionUsuario <<Aggregate Root>> {
   --
-  __ Persistido en Usuario (1:1) __
-  usuario_id : Integer
+  __ Identidad (1:1 por usuario_id) __
+  usuario_id : Integer (ref. Usuario)
   -puntaje : PuntajeReputacion [-350..350]
   -tier : Tier
-  __ Consultas Semanales y Cupos __
-  +puntosGanadosSemana(ahora) : Integer
-  +topeSemanal() : Integer
-  +maximoPrestamosActivos() : Integer
-  +maximoReservasActivas() : Integer
+  __ Cupos Derivados del Tier __
+  +topeSemanal() : Integer (30 / 60 / 80)
+  +maximoPrestamosActivos() : Integer (2 / 3 / 5)
+  +maximoReservasActivas() : Integer (2 / 3 / 5)
   --
-  +actualizarReputacion(delta, tipo, meta) : Integer
+  +aplicarDelta(delta) : Integer
+  +recalcularTier() : Tier
   +esElegiblePara(tierMaterial) : Boolean
   +requiereExcepcionPara(tierMaterial) : Boolean
 }
 
-class TransaccionReputacion <<Entity>> {
+class TransaccionReputacion <<Aggregate Root>> {
   --
-  __ Log Inmutable de Auditoría __
+  __ Registro Inmutable de Auditoría (Append-Only) __
   id : Integer
-  usuario_id : Integer (FK CASCADE)
+  usuario_id : Integer (ref. EstadoReputacionUsuario)
   fecha : DateTime
   -tipo : TipoTransaccionReputacion
   puntos_delta : Integer (neto aplicado)
   puntos_solicitados : Integer (antes de tope)
   tope_aplicado : Boolean
-  prestamo_id : Integer (nullable)
-  reserva_id : String (nullable)
+  prestamo_id : Integer (ref. Prestamo, nullable)
+  reserva_id : String (ref. Reserva, nullable)
   descripcion : String(255)
   created_at : DateTime
 }
@@ -120,63 +120,60 @@ class TipoTransaccionReputacion <<Value Object>> {
 }
 
 class PoliticaTopeSemanal <<Value Object>> {
-  inicioSemana : Lunes 00:00 (America/Lima)
+  inicioSemana = Lunes 00:00 (America/Lima)
   topeRestringido = 30 pts
   topeEstandar = 60 pts
   topeAvanzado = 80 pts
   --
-  +calcularBonificacionEfectiva(usuario, base) : Tuple
+  +calcularBonificacionEfectiva(ganadosSemana, base) : Tuple
 }
 
 class ServicioCalculoReputacion <<Domain Service>> {
   +calcularResultadoDevolucion(prestamo, checklist, fecha, tardanzaJustificada) : Dict
-  +aplicarPenalizacionReservaVencida(reserva) : void
+  +actualizarReputacion(usuario, delta, tipo, meta) : TransaccionReputacion
+  +aplicarPenalizacionReservaVencida(reserva) : TransaccionReputacion
   +evaluarElegibilidad(usuario, material, esExcepcion) : void
 }
 
 ' ============================================================
-' RELACIONES
+' RELACIONES (Agregados pequeños; auditoría por referencia)
 ' ============================================================
 
-EstadoReputacionUsuario *-- PuntajeReputacion
-EstadoReputacionUsuario *-- Tier
-EstadoReputacionUsuario "1" *-- "0..*" TransaccionReputacion : audita cambios >
-TransaccionReputacion *-- TipoTransaccionReputacion
-ServicioCalculoReputacion ..> EstadoReputacionUsuario : actualiza >
-ServicioCalculoReputacion ..> PoliticaTopeSemanal : aplica tope >
-ServicioCalculoReputacion ..> TransaccionReputacion : registra evento >
+EstadoReputacionUsuario "1" *-- "1" PuntajeReputacion
+EstadoReputacionUsuario "1" *-- "1" Tier
+TransaccionReputacion "0..*" --> "1" EstadoReputacionUsuario : audita (usuario_id) >
+TransaccionReputacion "1" *-- "1" TipoTransaccionReputacion
+ServicioCalculoReputacion ..> EstadoReputacionUsuario : actualiza puntaje y Tier >
+ServicioCalculoReputacion ..> PoliticaTopeSemanal : aplica tope semanal >
+ServicioCalculoReputacion ..> TransaccionReputacion : persiste evento inmutable >
 
 ' ============================================================
 ' REGLAS DE NEGOCIO
 ' ============================================================
 
 note top of EstadoReputacionUsuario
-  <b>RN03 — Sistema de Tiers, Escala y Cupos (HU12)</b>
-  ═══════════════════════════════════════════════════════
+  <b>RN03 — Sistema de Tiers, Escala y Cupos (HU12 · `apps/usuarios`)</b>
+  ══════════════════════════════════════════════════════════════════
   Rango balanceado: <b>[-350, 350]</b> | Puntaje inicial: <b>0</b>
-  • <b>Avanzado [201..350]:</b> acceso a todos los tiers,
-    tope semanal +80 pts, hasta 5 préstamos y 5 reservas.
-  • <b>Estándar [-50..200]:</b> acceso a Restringido y Estándar,
-    tope semanal +60 pts, hasta 3 préstamos y 3 reservas.
-  • <b>Restringido [-350..-51]:</b> acceso a Restringido,
-    tope semanal +30 pts, hasta 2 préstamos y 2 reservas.
-  ───────────────────────────────────────────────────────
-  Invariante: `reputacion_puntaje` y `reputacion_tier` se
-  recalculan juntos de forma atómica en `actualizar_reputacion`.
+  • <b>Avanzado [201..350]:</b> acceso total, tope +80/sem, cupo 5.
+  • <b>Estándar [-50..200]:</b> Restringido + Estándar, tope +60/sem, cupo 3.
+  • <b>Restringido [-350..-51]:</b> solo Restringido, tope +30/sem, cupo 2.
+  ──────────────────────────────────────────────────────────────────
+  • Invariante: `puntaje` y `tier` se actualizan atómicamente juntos.
+  • En PostgreSQL se materializan en `usuarios_usuario` y los eventos
+    en `usuarios_transaccionreputacion`.
 end note
 
 note right of TransaccionReputacion
-  <b>Auditoría Inmutable de Movimientos</b>
-  ═══════════════════════════════════════
-  • Cada cambio de reputación persiste una
-    fila auditable vinculada a `prestamo_id`
-    o `reserva_id`.
-  • Las penalizaciones de reservas vencidas
-    (-20 pts) se muestran explícitamente en
-    el <b>Historial de reservas</b>.
-  • El balance neto (`puntos_delta`) se
-    muestra en tarjetas de préstamos
-    devueltos (<b>PRTCAD-255</b>).
+  <b>Agregado de Auditoría Independiente (Append-Only)</b>
+  ═══════════════════════════════════════════════════════
+  • Separado de `EstadoReputacionUsuario` (no composición)
+    para mantener agregados pequeños aunque el historial
+    crezca indefinidamente.
+  • Vincula cada movimiento a `prestamo_id` o `reserva_id`.
+  • Las sanciones `-20 pts` de reservas vencidas se muestran
+    en el <b>Historial de reservas</b>; el balance neto
+    (`puntos_delta`) se muestra en tarjetas (<b>PRTCAD-255</b>).
 end note
 
 note bottom of ServicioCalculoReputacion
@@ -186,10 +183,10 @@ note bottom of ServicioCalculoReputacion
   • <b>Tiempo de gracia (30 min):</b> 0 pts (sin bonificación ni sanción).
   • <b>Tardanza (>30 min):</b> `-dias_tardanza × deduccion_tardanza`;
     si `tardanza_justificada = true` (<b>PRTCAD-254</b>) se exonera a `0 pts`.
-  • <b>Daño parcial / total:</b> descuenta según parámetros del material
-    y aplica cobro económico si está parametrizado (<b>RF08</b>: cobro solo por daño).
-  • <b>Excepción académica (`es_excepcion = true`):</b> aplica a Restringido/Estándar
-    con garantía obligatoria; <b>duplica la deducción por daño (×2)</b> sin duplicar cobro.
+  • <b>Daño parcial / total:</b> descuenta según parámetros del material y
+    aplica cobro económico si existe (<b>RF08</b>: cobro solo por daño).
+  • <b>Excepción académica (`es_excepcion = true`):</b> Restringido/Estándar
+    con garantía obligatoria; <b>duplica deducción por daño (×2)</b> sin duplicar cobro.
 end note
 
 @enduml

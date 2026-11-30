@@ -40,12 +40,12 @@ skinparam arrow {
 }
 
 ' ============================================================
-' AGREGADOS Y OBJETOS DE VALOR
+' AGREGADO Y OBJETOS DE VALOR
 ' ============================================================
 
 class Garantia <<Aggregate Root>> {
   --
-  __ Identidad y Vínculos (CheckConstraint) __
+  __ Identidad y Referencias por ID (CheckConstraint) __
   id : Integer
   prestamo_id : Integer {1:1 PROTECT, nullable}
   reserva_id : UUID {1:1 PROTECT, nullable}
@@ -57,9 +57,8 @@ class Garantia <<Aggregate Root>> {
   fecha_registro : DateTime
   created_at : DateTime
   --
-  +crearGarantiaRegistrada(pdfs, prestamo?, reserva?) : Garantia
-  +reutilizarDesdeReserva(prestamo) : Garantia
-  +actualizarDocumento(tipo, archivo?, eliminar?) : Garantia
+  +vincularAPrestamo(prestamoId) : void
+  +actualizarDocumento(tipo, archivo?, eliminar?) : void
   +obtenerDocumentoProtegido(tipo) : File
   +estaCompleta() : Boolean
 }
@@ -88,34 +87,33 @@ class DocumentosGarantia <<Value Object>> {
 ' RELACIONES
 ' ============================================================
 
-Garantia *-- TipoGarantia
-Garantia *-- EstadoGarantia
-Garantia *-- DocumentosGarantia
+Garantia "1" *-- "1" TipoGarantia
+Garantia "1" *-- "1" EstadoGarantia
+Garantia "1" *-- "1" DocumentosGarantia
 
 ' ============================================================
 ' REGLAS DE NEGOCIO
 ' ============================================================
 
 note top of Garantia
-  <b>RN05 - Registro y Reutilización de Garantías (HU09, HU13)</b>
-  ═════════════════════════════════════════════════════════════
+  <b>RN05 — Registro y Reutilización de Garantías (HU09, HU13 · `apps/prestamos`)</b>
+  ═════════════════════════════════════════════════════════════════════════════
   • Obligatoria en dos casos:
-    1) Materiales de <b>Alto Valor</b> (`precio > S/ 400`,
-       `UMBRAL_PRECIO_ALTO_VALOR = 400`).
-    2) <b>Excepción Académica</b> (usuario en Tier Restringido o
-       Estándar solicitando material de Tier superior, sin importar precio).
-  • Restricción en BD (`garantia_prestamo_o_reserva_chk`):
-    debe estar asociada a un `Prestamo`, a una `Reserva`, o a ambos.
+    1) Materiales de <b>Alto Valor</b> (`precio > S/ 400`, `UMBRAL_PRECIO_ALTO_VALOR = 400`).
+    2) <b>Excepción Académica</b> (Tier Restringido o Estándar sobre material de Tier superior).
+  • Invariante en BD (`garantia_prestamo_o_reserva_chk`):
+    debe referenciar por ID a un `Prestamo`, a una `Reserva`, o a ambos.
   • En reservas excepcionales los 2 PDFs se cargan al solicitar y se
     <b>reutilizan automáticamente</b> al convertir la reserva en préstamo.
+  • Persiste en `apps/prestamos` (`prestamos_garantia`, `storage.py`).
 end note
 
 note right of DocumentosGarantia
   <b>Seguridad y Almacenamiento Privado (`storage.py`)</b>
   ═══════════════════════════════════════════════════════
-  • Los PDFs se guardan con nombre UUID fuera de `/media/`
+  • PDFs guardados con nombre UUID fuera de `/media/`
     público (`backend/privado/garantias/` en local y
-    `AlmacenamientoPrivadoGarantiasCloudinary` en producción).
+    `AlmacenamientoPrivadoGarantiasCloudinary` en prod).
   • Descarga autorizada solo a Gestor, Administrador o
     prestatario titular del préstamo/reserva.
 end note
@@ -127,7 +125,7 @@ note left of EstadoGarantia
   • Mientras el préstamo siga <b>activo/vencido</b>, Gestor/Admin
     puede reemplazar o eliminar 1 PDF (debe conservar al menos
     uno; si queda solo uno pasa a `PENDIENTE`).
-  • En préstamos <b>devueltos</b> la garantía es de solo lectura (409).
+  • En préstamos <b>devueltos</b> la garantía es solo lectura (409).
 end note
 
 @enduml

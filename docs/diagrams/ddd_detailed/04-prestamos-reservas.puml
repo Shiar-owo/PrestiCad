@@ -32,6 +32,13 @@ skinparam class<<Entity>> {
   FontColor #01579B
 }
 
+skinparam class<<Domain Service>> {
+  BackgroundColor #FFF3E0
+  BorderColor #E65100
+  FontColor #BF360C
+  FontStyle bold
+}
+
 skinparam note {
   BackgroundColor #FFF3E0
   BorderColor #E65100
@@ -46,20 +53,20 @@ skinparam arrow {
 }
 
 ' ============================================================
-' AGREGADOS, ENTIDADES Y OBJETOS DE VALOR
+' AGREGADO, ENTIDADES, OBJETOS DE VALOR Y SERVICIO
 ' ============================================================
 
 class Prestamo <<Aggregate Root>> {
   --
-  __ Identidad y Referencias __
+  __ Identidad y Referencias por ID __
   id : Integer
-  usuario_id : Integer (FK PROTECT)
-  material_id : UUID (FK PROTECT)
-  instancia_id : UUID (FK PROTECT)
-  registrado_por_id : Integer (FK PROTECT)
+  usuario_id : Integer (ref. Usuario prestatario)
+  registrado_por_id : Integer (ref. Usuario gestor/admin)
+  material_id : UUID (ref. Material)
+  instancia_id : UUID (ref. InstanciaMaterial)
   __ Fechas y Duración __
   fecha_entrega : DateTime (reloj servidor)
-  fecha_limite : DateTime (día hábil)
+  fecha_limite : DateTime (día laborable)
   tiempo_prestamo_minutos : Integer [60..21570]
   tiempo_prestamo_dias : Integer [1..15]
   __ Estado y Excepción __
@@ -70,20 +77,18 @@ class Prestamo <<Aggregate Root>> {
   -snapshots : SnapshotHistorico
   created_at : DateTime
   --
-  +registrarEntrega(datos, garantia?) : Prestamo
-  +convertirDesdeReserva(reserva, checklist) : Prestamo
-  +estimarDevolucion(checklist, tardanza?) : ResultadoDevolucion
-  +registrarDevolucion(checklist, fotos, tardanza?) : Devolucion
   +requiereGarantia() : Boolean
   +garantiaCompleta() : Boolean
+  +esDevoluble() : Boolean
+  +estaVencido(ahora) : Boolean
 }
 
 class Devolucion <<Entity>> {
   --
-  __ Identidad __
+  __ Entidad Interna (1:1 PROTECT) __
   id : Integer
-  prestamo_id : Integer {1:1 PROTECT}
-  realizado_por_id : Integer (FK PROTECT)
+  prestamo_id : Integer {1:1}
+  realizado_por_id : Integer (ref. Usuario gestor/admin)
   __ Inspección y Tardanza __
   fecha_devolucion : DateTime
   checklist_devolucion : JSONB
@@ -91,15 +96,15 @@ class Devolucion <<Entity>> {
   tardanza_justificada : Boolean
   __ Impacto y Evidencia __
   -resultado : ResultadoDevolucion (JSONB)
-  reporte : PDF (RN10, si hay daño)
+  reporte : PDF privado (RN10, si hay daño)
   created_at : DateTime
 }
 
 class FotoChecklist <<Entity>> {
   --
-  __ Identidad __
+  __ Entidad Interna (1:N CASCADE) __
   id : Integer
-  prestamo_id : Integer (FK CASCADE)
+  prestamo_id : Integer
   -fase : FaseChecklist
   indice : SmallInt
   elemento : String
@@ -141,7 +146,7 @@ class ResultadoDevolucion <<Value Object>> {
   deduccion_tardanza_base : Integer
   deduccion_tardanza : Integer
   tardanza_justificada : Boolean
-  dano : EstadoChecklistDevolucion
+  -dano : EstadoChecklistDevolucion
   deduccion_dano : Integer (×2 si excepción)
   cobro_economico : Decimal (solo daño)
   puntos_delta : Integer (balance neto)
@@ -149,48 +154,56 @@ class ResultadoDevolucion <<Value Object>> {
   tier_antes / despues : Tier
 }
 
+class ServicioCicloPrestamo <<Domain Service>> {
+  +registrarPrestamo(datos, garantia?, reservaId?) : Prestamo
+  +estimarDevolucion(prestamoId, checklist, tardanza?) : ResultadoDevolucion
+  +registrarDevolucion(prestamoId, checklist, fotos, tardanza?) : Devolucion
+  +validarLimiteYUnicidad(usuario, material) : void
+}
+
 ' ============================================================
 ' RELACIONES
 ' ============================================================
 
-Prestamo *-- EstadoPrestamo
-Prestamo *-- SnapshotHistorico
+Prestamo "1" *-- "1" EstadoPrestamo
+Prestamo "1" *-- "1" SnapshotHistorico
 Prestamo "1" *-- "0..1" Devolucion : finaliza con >
 Prestamo "1" *-- "1..*" FotoChecklist : evidencia fotográfica >
-FotoChecklist *-- FaseChecklist
-Devolucion *-- ResultadoDevolucion
-ResultadoDevolucion ..> EstadoChecklistDevolucion
+FotoChecklist "1" *-- "1" FaseChecklist
+Devolucion "1" *-- "1" ResultadoDevolucion
+ResultadoDevolucion "1" *-- "1" EstadoChecklistDevolucion
+ServicioCicloPrestamo ..> Prestamo : orquesta entrega / devolución >
 
 ' ============================================================
 ' REGLAS DE NEGOCIO
 ' ============================================================
 
 note top of Prestamo
-  <b>Reglas de Entrega y Concurrencia (HU09, PRTCAD-183, PRTCAD-232)</b>
-  ══════════════════════════════════════════════════════════════════
+  <b>Reglas de Entrega y Concurrencia (HU09 · `apps/prestamos`)</b>
+  ═════════════════════════════════════════════════════════════
   • Estados: `ACTIVO → DEVUELTO` o `ACTIVO → VENCIDO → DEVUELTO`.
-  • Inicio = reloj del servidor (entregas hábiles hasta las 18:00).
-  • Duración: mínimo <b>1 h (60 min)</b>, máximo <b>14 d 23 h 30 m</b>
-    (sin superar `tiempo_maximo_prestamo` del material).
+  • Inicio = reloj del servidor (entregas hábiles hasta las 18:00;
+    devolución pactada en día laborable `08:00–17:30`).
+  • Duración: mín. <b>1 h (60 min)</b>, máx. <b>14 d 23 h 30 m (21570 min)</b>
+    sin superar `tiempo_maximo_prestamo` del material.
   • <b>Límite por Tier:</b> Restringido <b>2</b>, Estándar <b>3</b>, Avanzado <b>5</b>.
-  • <b>Unicidad:</b> máx. <b>1 ejemplar del mismo material</b> por usuario.
-  • Bloqueado si el usuario tiene préstamos vencidos pendientes.
+  • <b>Unicidad (`PRTCAD-232`):</b> máx. <b>1 ejemplar del mismo material</b> por usuario.
+  • Bloqueado si el usuario mantiene préstamos vencidos.
   • <b>Snapshots inmutables</b> conservan ficha y ejemplar al entregar.
 end note
 
 note right of Devolucion
   <b>RN09 / RN10 / PRTCAD-254 / PRTCAD-255</b>
   ═══════════════════════════════════════════════════════
-  • Checklist de devolución conserva filas y orden del inicial;
+  • Checklist final conserva filas y orden del inicial;
     daño parcial/total exige foto y observación por fila.
-  • <b>Tiempo de gracia (30 min):</b> sin sanción ni bonificación.
-  • <b>Tardanza justificada (PRTCAD-254):</b> permite registrar
-    motivo y exonerar `deduccion_tardanza = 0` (ej. día límite
-    declarado no laborable), sin otorgar bonificación.
-  • <b>Daño detectado (RN10):</b> genera PDF automático con
-    ReportLab, aplica cobro si está parametrizado (×2 puntos
-    si `es_excepcion`, sin duplicar cobro) y pasa ejemplar a
-    `EN_MANTENIMIENTO`.
+  • <b>Tiempo de gracia (30 min):</b> 0 pts (sin sanción ni bono).
+  • <b>Tardanza justificada (PRTCAD-254):</b> registra motivo
+    y exonera `deduccion_tardanza = 0` (ej. cuando la fecha
+    límite fue declarada día no laborable), sin bonificación.
+  • <b>Daño detectado (RN10):</b> genera PDF con ReportLab,
+    aplica cobro si existe (×2 puntos si `es_excepcion`, sin
+    duplicar cobro) y pasa ejemplar a `EN_MANTENIMIENTO`.
   • <b>Balance neto (`puntos_delta`):</b> visible en tarjetas y detalle.
 end note
 

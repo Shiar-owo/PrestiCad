@@ -112,7 +112,7 @@ skinparam legend {
 ' ============================================================
 package "  Identidad y Acceso  " <<Subdomain Acceso>> as SD1 {
 
-  package "  Usuarios  " <<Bounded Context>> as BC1 {
+  package "  Usuarios (apps/usuarios)  " <<Bounded Context>> as BC1 {
 
     class Usuario <<Aggregate Root>> {
       --
@@ -121,27 +121,21 @@ package "  Identidad y Acceso  " <<Subdomain Acceso>> as SD1 {
       dni : String(8) {unique}
       nombre / apellido : String
       email : Email {unique}
-      __ Contacto y Perfil __
-      telefono : String (E.164)
-      telefono_secundario / terciario : String
-      email_secundario : Email
-      facultad / departamento_carrera : String
-      foto_perfil : Image (≤ 4 MB)
-      __ Estado y Reputación __
+      __ Afiliación y Estado __
       -tipo : TipoUsuario
       -estado : EstadoUsuario
-      reputacion_puntaje : Integer [-350..350]
-      reputacion_tier : Tier
+      -contacto : DatosContacto
+      rol_id : Integer (FK Rol)
       --
-      +registrar(datos) : Usuario
-      +actualizarPerfil(datos) : Usuario
-      +cambiarRol(rol) : Usuario
-      +cambiarEstado(estado) : Usuario
+      +actualizarPerfil(datos) : void
+      +cambiarRol(rol) : void
+      +cambiarEstado(estado) : void
+      +estaActivo() : Boolean
     }
 
     class Rol <<Entity>> {
       id : Integer
-      nombre : NombreRol {unique}
+      -nombre : NombreRol {unique}
       descripcion : String
     }
 
@@ -152,7 +146,7 @@ package "  Identidad y Acceso  " <<Subdomain Acceso>> as SD1 {
       failed_attempts : Integer
       locked_until : DateTime
       --
-      +autenticar(password) : Boolean
+      +verificarPassword(clave) : Boolean
       +estaBloqueada() : Boolean
     }
 
@@ -174,11 +168,20 @@ package "  Identidad y Acceso  " <<Subdomain Acceso>> as SD1 {
       SUSPENDIDO
     }
 
+    class DatosContacto <<Value Object>> {
+      telefono : String (E.164)
+      telefono_secundario / terciario : String
+      email_secundario : Email
+      facultad / departamento_carrera : String
+      foto_perfil : Image (≤ 4 MB)
+    }
+
     Usuario "1" *-- "1" Credencial
     Usuario "0..*" --> "1" Rol
-    Rol *-- NombreRol
-    Usuario *-- TipoUsuario
-    Usuario *-- EstadoUsuario
+    Rol "1" *-- "1" NombreRol
+    Usuario "1" *-- "1" TipoUsuario
+    Usuario "1" *-- "1" EstadoUsuario
+    Usuario "1" *-- "1" DatosContacto
   }
 }
 
@@ -187,11 +190,23 @@ package "  Identidad y Acceso  " <<Subdomain Acceso>> as SD1 {
 ' ============================================================
 package "  Reputación y Confianza  " <<Subdomain Reputación>> as SD2 {
 
-  package "  Reputación  " <<Bounded Context>> as BC2 {
+  package "  Reputación (apps/usuarios)  " <<Bounded Context>> as BC2 {
 
-    class TransaccionReputacion <<Entity>> {
+    class EstadoReputacionUsuario <<Aggregate Root>> {
       --
-      __ Auditoría Inmutable __
+      __ Persistido 1:1 en usuarios_usuario __
+      usuario_id : Integer {1:1}
+      -puntaje : PuntajeReputacion [-350..350]
+      -tier : Tier
+      --
+      +aplicarDelta(delta) : Integer
+      +recalcularTier() : Tier
+      +esElegiblePara(tierMaterial) : Boolean
+    }
+
+    class TransaccionReputacion <<Aggregate Root>> {
+      --
+      __ Auditoría Inmutable (Append-Only) __
       id : Integer
       usuario_id : Integer
       fecha : DateTime
@@ -233,12 +248,14 @@ package "  Reputación y Confianza  " <<Subdomain Reputación>> as SD2 {
     class PoliticaTopeSemanal <<Value Object>> {
       inicioSemana = Lunes 00:00 (America/Lima)
       --
-      +calcularBonificacionEfectiva(usuario, base) : Tuple
+      +calcularBonificacionEfectiva(ganados, base) : Tuple
     }
 
-    TransaccionReputacion *-- TipoTransaccionReputacion
-    PoliticaTopeSemanal ..> Tier
-    PuntajeReputacion ..> Tier
+    EstadoReputacionUsuario "1" *-- "1" PuntajeReputacion
+    EstadoReputacionUsuario "1" *-- "1" Tier
+    EstadoReputacionUsuario ..> PoliticaTopeSemanal : aplica tope >
+    TransaccionReputacion "0..*" --> "1" EstadoReputacionUsuario : audita >
+    TransaccionReputacion "1" *-- "1" TipoTransaccionReputacion
   }
 }
 
@@ -247,47 +264,43 @@ package "  Reputación y Confianza  " <<Subdomain Reputación>> as SD2 {
 ' ============================================================
 package "  Ciclo de Préstamo  " <<Subdomain Préstamos>> as SD3 {
 
-  package "  Reservas  " <<Bounded Context>> as BC3 {
+  package "  Reservas (apps/reservas)  " <<Bounded Context>> as BC3 {
 
     class Reserva <<Aggregate Root>> {
       --
-      __ Identidad __
+      __ Identidad y Referencias por ID __
       id : UUID
+      usuario_id : Integer
+      material_id : UUID
+      instancia_id : UUID (nullable)
+      prestamo_id : Integer (nullable)
       __ Rango y Horario __
-      fecha_inicio : DateTime (L–V 08:00–17:30)
-      fecha_fin : DateTime (L–V 08:00–17:30)
+      -rango : RangoHorarioReserva
       justificacion : Text
       __ Estado y Excepción __
       -estado : EstadoReserva
-      es_excepcion : Boolean
-      excepcion_aprobada : Boolean
-      motivo_rechazo : Text
-      motivo_cancelacion : Text
+      es_excepcion / excepcion_aprobada : Boolean
+      motivo_rechazo / motivo_cancelacion : Text
       aviso_cancelacion_pendiente : Boolean
       __ Vigencias __
-      fecha_solicitud : DateTime
-      fecha_limite_espera : DateTime (+72 h)
-      fecha_confirmacion : DateTime
-      fecha_limite_recojo : DateTime (+30 min)
+      fecha_solicitud / fecha_confirmacion : DateTime
+      fecha_limite_espera (+72 h) : DateTime
+      fecha_limite_recojo (+30 min) : DateTime
       fecha_recojo : DateTime
       --
-      +crearReserva(...) : Reserva
-      +crearReservaExcepcional(...) : Reserva
-      +aprobarExcepcion() : Reserva
-      +rechazar(motivo) : Reserva
-      +cancelar(motivo) : Reserva
-      +autopromoverMaterial() : List
-      +expirarReservas() : Dict
+      +confirmar(instanciaId) : void
+      +aprobarExcepcion(instanciaId) : void
+      +rechazar(motivo) : void
+      +cancelar(motivo, conAviso) : void
+      +marcarConvertida(prestamoId) : void
     }
 
     class DiaNoLaborable <<Aggregate Root>> {
       id : Integer
       fecha : Date {unique}
-      motivo : String
+      motivo : String(200)
+      creado_por_id : Integer
       created_at : DateTime
-      --
-      +crearDiaNoLaborable(...) : Tuple
-      +eliminarDiaNoLaborable() : void
     }
 
     class EstadoReserva <<Value Object>> {
@@ -300,16 +313,24 @@ package "  Ciclo de Préstamo  " <<Subdomain Préstamos>> as SD3 {
       CONVERTIDA_EN_PRESTAMO
     }
 
-    Reserva *-- EstadoReserva
-    DiaNoLaborable ..> Reserva : cancela activas\nsin sanción >
+    class RangoHorarioReserva <<Value Object>> {
+      fecha_inicio / fecha_fin (L–V 08:00–17:30)
+      duracion_min = 60 min | tolerancia = 30 min
+    }
+
+    Reserva "1" *-- "1" EstadoReserva
+    Reserva "1" *-- "1" RangoHorarioReserva
+    Reserva ..> DiaNoLaborable : validada contra calendario >
   }
 
-  package "  Préstamos  " <<Bounded Context>> as BC4 {
+  package "  Préstamos (apps/prestamos)  " <<Bounded Context>> as BC4 {
 
     class Prestamo <<Aggregate Root>> {
       --
-      __ Identidad __
+      __ Identidad y Referencias por ID __
       id : Integer
+      usuario_id / registrado_por_id : Integer
+      material_id / instancia_id : UUID
       __ Fechas y Duración __
       fecha_entrega : DateTime (servidor)
       fecha_limite : DateTime (día hábil)
@@ -320,16 +341,16 @@ package "  Ciclo de Préstamo  " <<Subdomain Préstamos>> as SD3 {
       es_excepcion : Boolean
       __ Trazabilidad Inmutable __
       checklist_inicial : JSONB
-      material_snapshot : JSONB
-      instancia_snapshot : JSONB
+      -snapshots : SnapshotHistorico
       --
-      +registrarEntrega(...) : Prestamo
-      +estimarDevolucion(...) : ResultadoDevolucion
-      +registrarDevolucion(...) : Devolucion
+      +requiereGarantia() : Boolean
+      +garantiaCompleta() : Boolean
+      +esDevoluble() : Boolean
     }
 
     class Devolucion <<Entity>> {
       id : Integer
+      realizado_por_id : Integer (ref. Usuario)
       fecha_devolucion : DateTime
       checklist_devolucion : JSONB
       justificacion_tardanza : Text
@@ -340,7 +361,7 @@ package "  Ciclo de Préstamo  " <<Subdomain Préstamos>> as SD3 {
 
     class FotoChecklist <<Entity>> {
       id : Integer
-      fase : FaseChecklist
+      -fase : FaseChecklist
       indice : SmallInt
       elemento : String
       imagen : Image privada (≤ 4 MB)
@@ -358,40 +379,53 @@ package "  Ciclo de Préstamo  " <<Subdomain Préstamos>> as SD3 {
       FINAL
     }
 
+    class SnapshotHistorico <<Value Object>> {
+      material_snapshot : JSONB
+      instancia_snapshot : JSONB
+    }
+
+    class EstadoChecklistDevolucion <<Value Object>> {
+      SIN_CAMBIOS
+      DANO_PARCIAL
+      DANO_TOTAL
+    }
+
     class ResultadoDevolucion <<Value Object>> {
       a_tiempo / en_tiempo_gracia (30 min)
       dias_tardanza : Integer
       bonificacion / deduccion_tardanza : Integer
       tardanza_justificada : Boolean
-      dano : SIN_CAMBIOS | DANO_PARCIAL | DANO_TOTAL
+      -dano : EstadoChecklistDevolucion
       deduccion_dano : Integer (×2 si excepción)
       cobro_economico : Decimal
       puntos_delta : Integer (balance neto)
     }
 
-    Prestamo *-- EstadoPrestamo
+    Prestamo "1" *-- "1" EstadoPrestamo
+    Prestamo "1" *-- "1" SnapshotHistorico
     Prestamo "1" *-- "0..1" Devolucion
     Prestamo "1" *-- "1..*" FotoChecklist
-    FotoChecklist *-- FaseChecklist
-    Devolucion *-- ResultadoDevolucion
+    FotoChecklist "1" *-- "1" FaseChecklist
+    Devolucion "1" *-- "1" ResultadoDevolucion
+    ResultadoDevolucion "1" *-- "1" EstadoChecklistDevolucion
   }
 
-  package "  Garantías  " <<Bounded Context>> as BC5 {
+  package "  Garantías (apps/prestamos)  " <<Bounded Context>> as BC5 {
 
     class Garantia <<Aggregate Root>> {
       --
-      __ Identidad __
+      __ Identidad y Vínculos (OR CheckConstraint) __
       id : Integer
-      __ Clasificación __
+      prestamo_id : Integer {1:1, nullable}
+      reserva_id : UUID {1:1, nullable}
+      __ Clasificación y Documentos __
       -tipo : TipoGarantia
       -estado : EstadoGarantia
-      __ Documentos Privados (≤ 4 MB) __
-      documento_identidad : PDF privado
-      compromiso_responsabilidad : PDF privado
+      -documentos : DocumentosGarantia
       fecha_registro : DateTime
       --
-      +crearGarantiaRegistrada(...) : Garantia
-      +actualizarDocumento(...) : Garantia
+      +vincularAPrestamo(prestamoId) : void
+      +actualizarDocumento(...) : void
       +estaCompleta() : Boolean
     }
 
@@ -404,8 +438,15 @@ package "  Ciclo de Préstamo  " <<Subdomain Préstamos>> as SD3 {
       REGISTRADA
     }
 
-    Garantia *-- TipoGarantia
-    Garantia *-- EstadoGarantia
+    class DocumentosGarantia <<Value Object>> {
+      documento_identidad : PDF privado
+      compromiso_responsabilidad : PDF privado
+      tamano_max_solicitud = 4 MB
+    }
+
+    Garantia "1" *-- "1" TipoGarantia
+    Garantia "1" *-- "1" EstadoGarantia
+    Garantia "1" *-- "1" DocumentosGarantia
   }
 }
 
@@ -414,7 +455,7 @@ package "  Ciclo de Préstamo  " <<Subdomain Préstamos>> as SD3 {
 ' ============================================================
 package "  Bienes y Conservación  " <<Subdomain Bienes>> as SD4 {
 
-  package "  Inventario  " <<Bounded Context>> as BC6 {
+  package "  Inventario (apps/inventario)  " <<Bounded Context>> as BC6 {
 
     class Material <<Aggregate Root>> {
       --
@@ -427,7 +468,7 @@ package "  Bienes y Conservación  " <<Subdomain Bienes>> as SD4 {
       -estado : EstadoMaterial
       precio : Decimal
       es_alto_valor : Boolean (> S/ 400)
-      tiempo_maximo_prestamo : Integer [60..21570 min]
+      tiempo_maximo_prestamo : Integer [60..21600 min]
       __ Configuración __
       -fichaTecnica : FichaTecnica
       -atributosRep : AtributosReputacion
@@ -437,12 +478,12 @@ package "  Bienes y Conservación  " <<Subdomain Bienes>> as SD4 {
       --
       +estaDisponible() : Boolean
       +requiereGarantia() : Boolean
-      +calcularPuntosSugeridos(precio) : Dict
+      +sincronizarEstadoDesdeInstancias() : void
     }
 
     class InstanciaMaterial <<Entity>> {
       --
-      __ Identidad __
+      __ Entidad Interna (1:N CASCADE) __
       id : UUID
       codigo_ejemplar : String {unique, inmutable}
       numero_serie : String
@@ -489,45 +530,46 @@ package "  Bienes y Conservación  " <<Subdomain Bienes>> as SD4 {
       costo_reparacion / costo_reposicion : Decimal
     }
 
-    Material *-- EstadoMaterial
-    Material *-- TipoMaterial
-    Material "0..1" *-- FichaTecnica
-    Material *-- AtributosReputacion
+    Material "1" *-- "1" EstadoMaterial
+    Material "1" *-- "1" TipoMaterial
+    Material "1" *-- "0..1" FichaTecnica
+    Material "1" *-- "1" AtributosReputacion
     Material "1" *-- "1..*" InstanciaMaterial : posee ejemplares >
-    InstanciaMaterial *-- EstadoInstancia
+    InstanciaMaterial "1" *-- "1" EstadoInstancia
   }
 }
 
 ' ============================================================
 ' RELACIONES ENTRE BOUNDED CONTEXTS
+' Regla DDD estricta: solo Aggregate Root ──► Aggregate Root
+' Dirección uniforme: Downstream ──► Upstream (sin ciclos)
 ' ============================================================
 
-' --- Usuarios → Reservas, Préstamos, Días No Laborables y Reputación ---
-Usuario "1" --> "0..*" Reserva : solicita >
-Usuario "1" --> "0..*" Prestamo : recibe / registra >
-Usuario "1" --> "0..*" Devolucion : registra devolución >
-Usuario "1" --> "0..*" DiaNoLaborable : configura >
-Usuario "1" --> "0..*" TransaccionReputacion : historial reputación >
+' --- Hacia Identidad (BC1 — Generic Upstream) ---
+EstadoReputacionUsuario "1" --> "1" Usuario : perfil 1:1 (usuario_id) >
+Reserva "0..*" --> "1" Usuario : solicitada por (usuario_id) >
+DiaNoLaborable "0..*" --> "0..1" Usuario : configurado por (creado_por_id) >
+Prestamo "0..*" --> "1" Usuario : prestatario / gestor >
 
-' --- Inventario ↔ Reservas / Préstamos ---
-Material "1" --> "0..*" Reserva
-Material "1" --> "0..*" Prestamo
-InstanciaMaterial "0..1" <-- "0..*" Reserva : reserva ejemplar <
-InstanciaMaterial "0..1" <-- "0..*" Prestamo : asigna ejemplar <
+' --- Hacia Inventario (BC6 — Supporting Upstream) ---
+Reserva "0..*" --> "1" Material : reserva (material_id, instancia_id) >
+Prestamo "0..*" --> "1" Material : entrega (material_id, instancia_id) >
 
-' --- Reservas ↔ Préstamos y Garantías ---
+' --- Dentro del Ciclo de Préstamo (SD3 — Core) ---
 Reserva "0..1" --> "0..1" Prestamo : convierte en >
 Reserva "0..1" --> "0..1" Garantia : adjunta (excepción) >
+Prestamo "0..1" --> "0..1" Garantia : exige / reutiliza >
 
-' --- Préstamos → Garantías ---
-Prestamo "0..1" --> "0..1" Garantia : respalda / reutiliza >
+' --- Hacia Reputación (BC2 — Core) ---
+Reserva ..> EstadoReputacionUsuario : consulta Tier / penaliza (-20) >
+Prestamo ..> EstadoReputacionUsuario : reporta devolución / balance >
 
 ' ============================================================
 ' REGLAS DE NEGOCIO CLAVE
 ' ============================================================
 
 note top of SD1
-  <b>Identidad y Seguridad</b>
+  <b>Identidad y Seguridad (`apps/usuarios`)</b>
   ─────────────────────────────
   • Correo `@unsa.edu.pe` en registro público;
     teléfono obligatorio E.164.
@@ -545,8 +587,8 @@ note left of SD2
   ─────────────────────────────
   • Gracia 30 min (0 pts); tardanza exonerada
     con justificación (PRTCAD-254) → 0 pts.
-  • Balance neto visible en tarjetas (PRTCAD-255).
-  • Cobro económico SOLO por daño físico (RF08).
+  • Balance neto en tarjetas (PRTCAD-255).
+  • Cobro económico SOLO por daño (RF08).
   • Daño en excepción: ×2 puntos, cobro normal.
 end note
 
@@ -555,7 +597,7 @@ note right of SD3
   ─────────────────────────────
   • <b>RN04:</b> Tolerancia de recojo <b>30 min</b>
     (sin recoger → cancelada y -20 pts);
-    espera máx. <b>72 h</b> sin sanción.
+    espera máx. <b>72 h</b> (excepciones) sin sanción.
   • <b>RN11:</b> Cola FIFO + desempate por Tier;
     cron `procesar_reservas` cada 5 min.
   • <b>PRTCAD-256:</b> `DiaNoLaborable` cancela
@@ -575,10 +617,10 @@ note bottom of SD4
     (`InstanciaMaterial`), códigos inmutables.
   • `precio <= S/ 100` → sugiere Restringido;
     `> S/ 400` → Alto Valor + Tier Avanzado.
-  • 5 rangos de precio sugieren los 4 puntos
-    de reputación (0..350).
-  • Tiempo máx. préstamo: 1 h a 14 d 23 h 30 m
-    (default 3 días).
+  • 5 rangos de precio sugieren puntos (0..350).
+  • `Material.tiempo_maximo_prestamo`: 60..21600 min
+    (pactado ≤ 21570 min + 30 min gracia; default 3 d).
+  • Al liberar ejemplar emite `on_commit` a Reservas.
 end note
 
 ' ============================================================
@@ -587,10 +629,10 @@ end note
 
 legend bottom
   |= Elemento |= Descripción |
-  | <back:#FFF9C4><color:#F57F17><b>Aggregate Root</b></back> | Raíz de agregado (entidad principal) |
+  | <back:#FFF9C4><color:#F57F17><b>Aggregate Root</b></back> | Raíz de agregado (único punto de referencia externa) |
   | <back:#FFFFFF><color:#37474F><i>Value Object</i></back> | Objeto de valor (inmutable) |
-  | <back:#E1F5FE><color:#01579B><b>Entity</b></back> | Entidad con identidad propia |
-  | <color:#455A64>──►</color> | Relación de dominio |
+  | <back:#E1F5FE><color:#01579B><b>Entity</b></back> | Entidad interna del agregado o catálogo de referencia |
+  | <color:#455A64>──►</color> | Dependencia Downstream → Upstream (solo entre Aggregate Roots) |
   ─────────────────────────────
   |= Subdominio |= Tipo |
   | <back:#E8EAF6><color:#1A237E>Identidad y Acceso</color></back> | <color:#90A4AE><i>Generic</i></color> |

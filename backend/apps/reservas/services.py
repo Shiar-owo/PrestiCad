@@ -987,30 +987,69 @@ def listar_dias_no_laborables(desde=None, hasta=None):
     return queryset
 
 
-def _contar_reservas_en_fecha(fecha_objetivo):
-    """Cuenta reservas confirmadas cuyo recojo o devolución cae en `fecha_objetivo`."""
+def _rango_dia_local(fecha_objetivo):
+    """Devuelve [inicio_dia, inicio_dia_siguiente) en la zona horaria activa."""
     from datetime import datetime, time
 
     tz = timezone.get_current_timezone()
     inicio_dia = timezone.make_aware(datetime.combine(fecha_objetivo, time(0, 0)), tz)
-    fin_dia = timezone.make_aware(datetime.combine(fecha_objetivo, time(23, 59, 59)), tz)
+    fin_exclusivo = inicio_dia + timedelta(days=1)
+    return inicio_dia, fin_exclusivo
+
+
+def _queryset_reservas_afectadas_en_fecha(fecha_objetivo):
+    """Reservas activas (confirmadas o en espera) cuyo recojo o devolución cae en `fecha_objetivo`."""
+    inicio_dia, fin_exclusivo = _rango_dia_local(fecha_objetivo)
+    return Reserva.objects.filter(
+        estado__in=ESTADOS_ACTIVOS,
+    ).filter(
+        Q(fecha_inicio__gte=inicio_dia, fecha_inicio__lt=fin_exclusivo)
+        | Q(fecha_fin__gte=inicio_dia, fecha_fin__lt=fin_exclusivo)
+    )
+
+
+def _contar_reservas_en_fecha(fecha_objetivo):
+    """Cuenta reservas activas cuyo recojo o devolución cae en `fecha_objetivo`."""
+    return _queryset_reservas_afectadas_en_fecha(fecha_objetivo).count()
+
+
+def listar_avisos_cancelacion_usuario(usuario_id):
+    """Devuelve las reservas del prestatario con aviso pendiente de cancelación por día no laborable."""
     return (
-        Reserva.objects.filter(
-            estado="reservada",
-            fecha_inicio__isnull=False,
-            fecha_fin__isnull=False,
-        )
+        Reserva.objects.select_related("usuario", "material", "instancia")
         .filter(
-            Q(fecha_inicio__range=(inicio_dia, fin_dia))
-            | Q(fecha_fin__range=(inicio_dia, fin_dia))
+            usuario_id=usuario_id,
+            estado="cancelada",
+            aviso_cancelacion_pendiente=True,
         )
-        .count()
+        .order_by("-updated_at", "-id")
     )
 
 
 @transaction.atomic
+def marcar_aviso_cancelacion_visto(*, reserva_id, usuario_id):
+    """Marca como leído el aviso de cancelación automática de una reserva del prestatario."""
+    try:
+        reserva = Reserva.objects.select_for_update().get(
+            pk=reserva_id,
+            usuario_id=usuario_id,
+        )
+    except (Reserva.DoesNotExist, ValueError, TypeError) as error:
+        raise ReservaError(
+            "reserva_id",
+            MENSAJES_ERROR_RESERVA["reserva_no_encontrada"],
+            status_code=404,
+        ) from error
+
+    if reserva.aviso_cancelacion_pendiente:
+        reserva.aviso_cancelacion_pendiente = False
+        reserva.save(update_fields=["aviso_cancelacion_pendiente", "updated_at"])
+    return reserva
+
+
+@transaction.atomic
 def crear_dia_no_laborable(*, fecha, motivo, creado_por):
-    """Inhabilita un día laborable específico (feriado, cierre, mantenimiento)."""
+    """Inhabilita un día laborable y cancela todas las reservas activas de esa fecha sin penalización (PRTCAD-256)."""
     motivo_limpio = str(motivo or "").strip()
     if not motivo_limpio:
         raise ReservaError("motivo", "El motivo de inhabilitación es obligatorio.")
@@ -1030,8 +1069,74 @@ def crear_dia_no_laborable(*, fecha, motivo, creado_por):
         motivo=motivo_limpio,
         creado_por=creado_por,
     )
-    reservas_afectadas = _contar_reservas_en_fecha(fecha)
-    return registro, reservas_afectadas
+
+    reservas_afectadas = list(
+        _queryset_reservas_afectadas_en_fecha(fecha)
+        .select_for_update(of=("self",))
+        .select_related("usuario", "material", "instancia")
+        .order_by("fecha_inicio", "fecha_solicitud", "id")
+    )
+
+    motivo_cancelacion = (
+        f"Cancelada automáticamente porque el {fecha.strftime('%d/%m/%Y')} fue declarado "
+        f"día no laborable ({motivo_limpio}). Sin penalización de reputación."
+    )
+    instancias_a_revisar = set()
+    materiales_afectados = set()
+    detalle_canceladas = []
+
+    for reserva in reservas_afectadas:
+        estado_anterior = reserva.estado
+        if reserva.instancia_id:
+            instancias_a_revisar.add(reserva.instancia_id)
+        materiales_afectados.add(reserva.material_id)
+
+        reserva.estado = "cancelada"
+        reserva.motivo_cancelacion = motivo_cancelacion
+        reserva.aviso_cancelacion_pendiente = True
+        reserva.save(
+            update_fields=[
+                "estado",
+                "motivo_cancelacion",
+                "aviso_cancelacion_pendiente",
+                "updated_at",
+            ]
+        )
+
+        detalle_canceladas.append(
+            {
+                "id": str(reserva.id),
+                "estado_anterior": estado_anterior,
+                "usuario_nombre": f"{reserva.usuario.nombre} {reserva.usuario.apellido}".strip(),
+                "usuario_dni": reserva.usuario.dni,
+                "material_nombre": reserva.material.nombre,
+                "fecha_inicio": reserva.fecha_inicio.isoformat() if reserva.fecha_inicio else None,
+                "fecha_fin": reserva.fecha_fin.isoformat() if reserva.fecha_fin else None,
+            }
+        )
+
+    for instancia_id in sorted(instancias_a_revisar, key=str):
+        tiene_otra_confirmada = Reserva.objects.filter(
+            instancia_id=instancia_id,
+            estado="reservada",
+        ).exists()
+        if tiene_otra_confirmada:
+            continue
+        try:
+            instancia_obj = InstanciaMaterial.objects.select_for_update().get(pk=instancia_id)
+            if instancia_obj.estado == "reservado":
+                servicios_inventario.liberar_instancia_reservada(
+                    instancia_id,
+                    estado_final="disponible",
+                    disparar_autopromocion=False,
+                )
+        except (InstanciaMaterial.DoesNotExist, servicios_inventario.InventarioError):
+            pass
+
+    for material_id in sorted(materiales_afectados, key=str):
+        transaction.on_commit(lambda mid=material_id: autopromover_material(mid))
+
+    return registro, len(detalle_canceladas), detalle_canceladas
 
 
 @transaction.atomic

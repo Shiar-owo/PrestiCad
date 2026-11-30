@@ -17,6 +17,7 @@ import { ETIQUETAS_ROL } from '../constantes/roles'
 import { MAXIMO_ACTIVOS_POR_TIER } from '../constantes/catalogo'
 import Tarjeta from '../components/ui/Tarjeta'
 import TarjetaReputacion, { CONFIG_TIER } from '../components/ui/TarjetaReputacion'
+import AvisosCancelacionReservas from '../components/reservas/AvisosCancelacionReservas'
 import { ACCESOS_POR_ROL } from '../navegacion/accesos'
 import { api } from '../api/client'
 import { obtenerEstadoVisible } from '../prestamos/estadoPrestamo'
@@ -214,6 +215,8 @@ function PanelInicio() {
           </span>
         </div>
       </section>
+
+      {esPrestatario && <AvisosCancelacionReservas />}
 
       <section aria-labelledby="titulo-resumen">
         <div className="mb-4 flex flex-wrap items-end justify-between gap-2">

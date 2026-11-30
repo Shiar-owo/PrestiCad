@@ -1271,6 +1271,114 @@ class DiasNoLaborablesAPITestCase(APITestCase):
         self.assertEqual(dia_info["motivo_inhabilitado"], "Mantenimiento eléctrico")
         self.assertFalse(dia_info["disponible"])
 
+    def test_crear_dia_no_laborable_cancela_todas_las_reservas_del_dia_y_notifica(self):
+        from apps.usuarios.models import TransaccionReputacion
+
+        otro_prestatario = crear_usuario(
+            "prest_feriados_2@unsa.edu.pe", "46000004", reputacion_tier="estandar"
+        )
+        material_2 = crear_material(
+            codigo_material="FER-02",
+            stock=1,
+            tier_minimo_requerido="estandar",
+            tiempo_maximo_prestamo=1440 * 3,
+        )
+        material_3 = crear_material(
+            codigo_material="FER-03",
+            stock=1,
+            tier_minimo_requerido="estandar",
+            tiempo_maximo_prestamo=1440 * 3,
+        )
+
+        lunes = self._proximo_lunes()
+        martes = lunes + timedelta(days=1)
+        miercoles = lunes + timedelta(days=2)
+        tz = timezone.get_current_timezone()
+
+        # 1) Reserva confirmada que inicia el lunes (bloqueando su instancia)
+        reserva_confirmada = crear_reserva(
+            usuario=self.prestatario,
+            material_id=self.material.id,
+            justificacion="Uso el lunes",
+            fecha_inicio=timezone.make_aware(datetime.combine(lunes, time(10, 0)), tz),
+            fecha_fin=timezone.make_aware(datetime.combine(lunes, time(14, 0)), tz),
+        )
+        instancia_lunes = reserva_confirmada.instancia
+        self.assertEqual(instancia_lunes.estado, "reservado")
+
+        # 2) Reserva en espera cuya devolución cae el lunes
+        viernes_previo = lunes - timedelta(days=3)
+        reserva_espera = Reserva.objects.create(
+            usuario=otro_prestatario,
+            material=material_2,
+            estado="en_espera",
+            justificacion="Solicitud en espera que termina el lunes",
+            fecha_inicio=timezone.make_aware(datetime.combine(viernes_previo, time(10, 0)), tz),
+            fecha_fin=timezone.make_aware(datetime.combine(lunes, time(16, 0)), tz),
+        )
+
+        # 3) Reserva de control para martes -> miércoles (NO debe cancelarse)
+        reserva_control = crear_reserva(
+            usuario=otro_prestatario,
+            material_id=material_3.id,
+            justificacion="Uso el martes",
+            fecha_inicio=timezone.make_aware(datetime.combine(martes, time(10, 0)), tz),
+            fecha_fin=timezone.make_aware(datetime.combine(miercoles, time(14, 0)), tz),
+        )
+
+        puntaje_antes_1 = self.prestatario.reputacion_puntaje
+        puntaje_antes_2 = otro_prestatario.reputacion_puntaje
+
+        self._iniciar_sesion(self.admin)
+        resp = self.client.post(
+            self.URL,
+            {"fecha": lunes.isoformat(), "motivo": "Feriado universitario"},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 201, resp.content)
+        datos = resp.json()
+        self.assertEqual(datos["reservas_afectadas"], 2)
+        self.assertEqual(datos["reservas_canceladas"], 2)
+        self.assertEqual(len(datos["detalle_reservas_canceladas"]), 2)
+
+        reserva_confirmada.refresh_from_db()
+        reserva_espera.refresh_from_db()
+        reserva_control.refresh_from_db()
+        instancia_lunes.refresh_from_db()
+        self.prestatario.refresh_from_db()
+        otro_prestatario.refresh_from_db()
+
+        self.assertEqual(reserva_confirmada.estado, "cancelada")
+        self.assertTrue(reserva_confirmada.aviso_cancelacion_pendiente)
+        self.assertIn("Feriado universitario", reserva_confirmada.motivo_cancelacion)
+        self.assertEqual(instancia_lunes.estado, "disponible")
+
+        self.assertEqual(reserva_espera.estado, "cancelada")
+        self.assertTrue(reserva_espera.aviso_cancelacion_pendiente)
+        self.assertIn("Feriado universitario", reserva_espera.motivo_cancelacion)
+
+        self.assertEqual(reserva_control.estado, "reservada")
+        self.assertFalse(reserva_control.aviso_cancelacion_pendiente)
+
+        # Cero penalización de reputación
+        self.assertEqual(self.prestatario.reputacion_puntaje, puntaje_antes_1)
+        self.assertEqual(otro_prestatario.reputacion_puntaje, puntaje_antes_2)
+        self.assertFalse(TransaccionReputacion.objects.filter(usuario=self.prestatario).exists())
+
+        # Notificación visible en la app para el prestatario afectado y descarte seguro
+        self._iniciar_sesion(self.prestatario)
+        avisos = self.client.get("/api/reservas/avisos-cancelacion/")
+        self.assertEqual(avisos.status_code, 200)
+        self.assertEqual([item["id"] for item in avisos.json()], [str(reserva_confirmada.id)])
+
+        # No puede marcar visto un aviso ajeno
+        ajeno = self.client.post(f"/api/reservas/{reserva_espera.id}/marcar-aviso-visto/", {})
+        self.assertEqual(ajeno.status_code, 404)
+
+        visto = self.client.post(f"/api/reservas/{reserva_confirmada.id}/marcar-aviso-visto/", {})
+        self.assertEqual(visto.status_code, 200)
+        self.assertEqual(self.client.get("/api/reservas/avisos-cancelacion/").json(), [])
+
 
 class BloqueoMorosidadReservasTestCase(TestCase):
     """Reglas de negocio: un prestatario con préstamos vencidos no puede solicitar reservas."""

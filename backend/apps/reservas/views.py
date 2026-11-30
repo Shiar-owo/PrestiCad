@@ -40,7 +40,9 @@ from apps.reservas.services import (
     consultar_reservas_confirmadas,
     crear_dia_no_laborable,
     eliminar_dia_no_laborable,
+    listar_avisos_cancelacion_usuario,
     listar_dias_no_laborables,
+    marcar_aviso_cancelacion_visto,
     obtener_reserva_confirmada_para_conversion,
     crear_reserva,
     crear_reserva_excepcional,
@@ -496,7 +498,7 @@ class DiasNoLaborablesListCreateView(APIView):
         serializer = CrearDiaNoLaborableSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
-            registro, reservas_afectadas = crear_dia_no_laborable(
+            registro, reservas_canceladas, detalle_canceladas = crear_dia_no_laborable(
                 fecha=serializer.validated_data["fecha"],
                 motivo=serializer.validated_data["motivo"],
                 creado_por=request.usuario_autenticado,
@@ -505,8 +507,39 @@ class DiasNoLaborablesListCreateView(APIView):
             return Response({error.campo: [error.mensaje]}, status=error.status_code)
 
         datos = dict(DiaNoLaborableSerializer(registro).data)
-        datos["reservas_afectadas"] = reservas_afectadas
+        datos["reservas_afectadas"] = reservas_canceladas
+        datos["reservas_canceladas"] = reservas_canceladas
+        datos["detalle_reservas_canceladas"] = detalle_canceladas
         return Response(datos, status=status.HTTP_201_CREATED)
+
+
+class AvisosCancelacionUsuarioView(APIView):
+    """Lista los avisos pendientes de reservas canceladas por días no laborables del prestatario."""
+
+    permission_classes = [EsPrestatarioAutenticado]
+
+    def get(self, request):
+        avisos = listar_avisos_cancelacion_usuario(request.usuario_autenticado.id)
+        return Response(
+            ReservaDetalleSerializer(avisos, many=True).data,
+            status=status.HTTP_200_OK,
+        )
+
+
+class MarcarAvisoCancelacionVistoView(APIView):
+    """Marca como visto el aviso de cancelación automática de una reserva propia."""
+
+    permission_classes = [EsPrestatarioAutenticado]
+
+    def post(self, request, id):
+        try:
+            marcar_aviso_cancelacion_visto(
+                reserva_id=id,
+                usuario_id=request.usuario_autenticado.id,
+            )
+        except ReservaError as error:
+            return Response({error.campo: [error.mensaje]}, status=error.status_code)
+        return Response({"ok": True}, status=status.HTTP_200_OK)
 
 
 class DiaNoLaborableDetailView(APIView):

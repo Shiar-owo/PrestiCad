@@ -1,5 +1,5 @@
 @startuml
-title Contexto: Gestión de Inventario\n<b>Modelo de Dominio DDD</b>
+title Contexto: Gestión de Inventario\n<b>Modelo de Dominio DDD — PrestiCad</b>
 
 skinparam {
   shadowing false
@@ -17,6 +17,12 @@ skinparam class<<Aggregate Root>> {
   FontColor #F57F17
   FontStyle bold
   BorderThickness 2
+}
+
+skinparam class<<Entity>> {
+  BackgroundColor #E1F5FE
+  BorderColor #0288D1
+  FontColor #01579B
 }
 
 skinparam class<<Value Object>> {
@@ -40,7 +46,7 @@ skinparam arrow {
 }
 
 ' ============================================================
-' AGREGADOS Y OBJETOS DE VALOR
+' AGREGADOS, ENTIDADES Y OBJETOS DE VALOR
 ' ============================================================
 
 class Material <<Aggregate Root>> {
@@ -48,27 +54,30 @@ class Material <<Aggregate Root>> {
   __ Identidad __
   id : UUID
   nombre : String
-  descripcion : String
-  codigo_inventario : String
-  __ Clasificacion __
+  descripcion : Text
+  codigo_material : String {unique, inmutable}
+  __ Clasificación y Precio __
   -tipo : TipoMaterial
   -estado : EstadoMaterial
+  precio : Decimal (obligatorio)
   es_alto_valor : Boolean
-  __ Configuracion __
+  __ Reglas de Préstamo y Reputación __
+  tiempo_maximo_prestamo : Integer [60..21570 min]
   -atributosRep : AtributosReputacion
+  -fichaTecnica : FichaTecnica
   __ Inventario __
-  stock : Integer
-  __ Propiedades Derivadas __
-  +total_instancias : Integer
-  +resumen_estados : Dict
+  stock : Integer (≥ 1)
+  +total_instancias : Integer (derivado)
+  +resumen_estados : Dict (derivado)
   __ Metadata __
   created_at : DateTime
   updated_at : DateTime
   --
-  +cambiarEstado(nuevo) : void
   +estaDisponible() : Boolean
   +requiereGarantia() : Boolean
-  +obtenerTierMinimo() : Tier
+  +sugerirTierPorPrecio(precio) : Tier
+  +calcularPuntosSugeridos(precio) : AtributosReputacion
+  +sincronizarEstadoDesdeInstancias() : void
 }
 
 class InstanciaMaterial <<Entity>> {
@@ -76,20 +85,22 @@ class InstanciaMaterial <<Entity>> {
   __ Identidad __
   id : UUID
   material_id : UUID
-  codigo_ejemplar : String
-  numero_serie : String
-  __ Estado y Condición __
+  codigo_ejemplar : String {unique, inmutable}
+  numero_serie : String (opcional)
+  __ Estado y Características __
   -estado : EstadoInstancia
-  estado_fisico : String
-  observaciones : String
+  color : String (opcional)
+  foto : Image (≤ 4 MB, opcional)
+  observaciones : Text
   ubicacion : String
   __ Metadata __
   created_at : DateTime
   updated_at : DateTime
   --
-  +cambiarEstado(nuevo) : void
-  +estaDisponible() : Boolean
-  +darDeBaja(motivo) : void
+  +marcarPrestada() : void
+  +marcarReservada() : void
+  +liberar(estadoFinal) : void
+  +registrarDevolucion(estadoFinal, obs) : void
 }
 
 class EstadoInstancia <<Value Object>> {
@@ -100,7 +111,7 @@ class EstadoInstancia <<Value Object>> {
   DE_BAJA
   --
   +esDisponible() : Boolean
-  +puedePrestarse() : Boolean
+  +esOperativa() : Boolean
 }
 
 class EstadoMaterial <<Value Object>> {
@@ -110,7 +121,6 @@ class EstadoMaterial <<Value Object>> {
   PRESTADO
   --
   +esDisponible() : Boolean
-  +puedePrestarse() : Boolean
 }
 
 class TipoMaterial <<Value Object>> {
@@ -124,24 +134,28 @@ class FichaTecnica <<Value Object>> {
   modelo : String
   numero_serie : String
   color : String
-  estado_fisico : String
-  foto : Image
+  foto : Image (≤ 4 MB)
 }
 
 class AtributosReputacion <<Value Object>> {
-  __ Penalizaciones __
+  __ Parámetros (0..350 pts) __
   tier_minimo_requerido : Tier
   bonificacion_tiempo : Integer
-  deduccion_tardanza : Integer
+  deduccion_tardanza : Integer (por día)
   deduccion_dano_parcial : Integer
   deduccion_dano_total : Integer
-  __ Costos __
+  __ Costos (S/) __
   costo_reparacion : Decimal
   costo_reposicion : Decimal
-  --
-  +calcularBonificacion() : Integer
-  +calcularDeduccionTardanza(dias) : Integer
-  +calcularDeduccionDano(tipo) : Integer
+}
+
+class RangoPrecioReputacion <<Value Object>> {
+  __ 5 Rangos sugeridos (PRTCAD-233) __
+  ECONOMICO [0..50] → 10 / 5 / 15 / 30
+  MEDIO [50.01..200] → 15 / 10 / 30 / 60
+  ALTO [200.01..500] → 20 / 15 / 45 / 90
+  MUY_ALTO [500.01..1500] → 25 / 20 / 65 / 130
+  CRITICO [>1500] → 30 / 25 / 90 / 180
 }
 
 ' ============================================================
@@ -152,6 +166,7 @@ Material *-- EstadoMaterial
 Material *-- TipoMaterial
 Material "0..1" *-- FichaTecnica
 Material *-- AtributosReputacion
+AtributosReputacion ..> RangoPrecioReputacion : sugiere valores >
 Material "1" *-- "1..*" InstanciaMaterial : posee ejemplares >
 InstanciaMaterial *-- EstadoInstancia
 
@@ -160,61 +175,44 @@ InstanciaMaterial *-- EstadoInstancia
 ' ============================================================
 
 note top of Material
-  <b>RN01 - Disponibilidad de Materiales</b>
-  ═══════════════════════════════════════
-  Un material tiene disponibilidad mientras
-  cuente con al menos una instancia física
-  en estado <b>"Disponible"</b>
-  ──────────────────────────────────────
-  Estados de instancia que no prestan:
-  • En Mantenimiento
-  • Reservado
-  • Prestado
-  • De Baja
-end note
-
-note bottom of AtributosReputacion
-  <b>RN06 - Cálculo Dinámico por Objeto</b>
-  ═══════════════════════════════════════
-  Cada objeto tiene parametrizado:
-  • Bonificación por entrega a tiempo
-  • Deducción por tardanza (proporcional)
-  • Deducción por daño parcial
-  • Deducción por daño total
-  • Costo reparación/reposición
-  ──────────────────────────────────────
-  Las sanciones se calculan usando
-  estos parámetros al momento de
-  la devolución
+  <b>Patrón Item Descriptor / Item Instance (HU04, HU05)</b>
+  ═══════════════════════════════════════════════════════
+  • <b>Material</b> describe el catálogo; <b>InstanciaMaterial</b> es cada
+    copia física independiente (`codigo_ejemplar` único e inmutable).
+  • 3 modos de registro: <b>único</b>, <b>lote</b> y <b>detalle</b> (máx. 50).
+  • `observaciones` unifica notas/defectos/accesorios de cada copia.
+  • <b>RN01:</b> disponible si tiene al menos 1 instancia en `DISPONIBLE`.
+  • Al volver una instancia a `DISPONIBLE` dispara autopromoción de cola.
 end note
 
 note right of Material
-  <b>RN05 - Garantía para Alto Valor</b>
-  ═══════════════════════════════════════
-  Equipos de alto valor requieren:
-  • Documento de identidad
-  • Compromiso de responsabilidad firmado
-  ──────────────────────────────────────
-  Ejemplos: laptops, proyectores, cámaras
+  <b>Clasificación por Precio (RN05 / PRTCAD-185)</b>
+  ═══════════════════════════════════════════════════════
+  • `precio <= S/ 100` → sugiere Tier <b>Restringido</b>
+  • `S/ 100.01 .. S/ 400` → sugiere Tier <b>Estándar</b>
+  • `precio > S/ 400` (`UMBRAL_PRECIO_ALTO_VALOR`):
+    → `es_alto_valor = true` (exige Garantía PDF)
+    → fija `tier_minimo_requerido = Avanzado`
+    → vincula `costo_reposicion` al precio por defecto.
+  • Elegir un Tier distinto al sugerido pide confirmación.
+end note
+
+note bottom of AtributosReputacion
+  <b>RN06 - Cálculo Dinámico por Objeto (PRTCAD-233)</b>
+  ═══════════════════════════════════════════════════════
+  • Puntos acotados a `[0..350]` (acorde a escala `[-350..350]`).
+  • Se autocompletan según los 5 rangos de precio (editables).
+  • `tiempo_maximo_prestamo`: de <b>1 h (60 min)</b> a
+    <b>14 d 23 h 30 m</b> (por defecto <b>3 días = 4320 min</b>).
 end note
 
 note right of EstadoInstancia
-  <b>RF03 - Estados de Instancia</b>
-  Control individual de ciclo
-  de vida de cada ejemplar físico
-end note
-
-note bottom of Material
-  <b>Implementado en HU04 / HU05</b>
-  ═══════════════════════════════
-  • <b>Material</b>: catálogo general y configuración de reputación.
-  • <b>InstanciaMaterial</b>: ejemplares físicos individuales con
-    `codigo_ejemplar`, `numero_serie`, `estado_fisico`, `ubicacion`.
-  • <b>stock</b>: sincronizado automáticamente con total de instancias.
-  • <b>resumen_estados</b>: disponibilidad en tiempo real para catálogo.
-  • Endpoints: `/api/materiales/<id>/instancias/` y `/api/instancias/<id>/`
-  • La lista de instancias admite `?estado=disponible` para elegir el ejemplar
-    disponible al registrar un préstamo.
+  <b>Control Individual de Ejemplares</b>
+  ═══════════════════════════════════════
+  • No se puede editar a `DISPONIBLE`/`EN_MANTENIMIENTO`
+    si la instancia está `PRESTADO` o `RESERVADO` (409).
+  • Eliminación de material/ejemplar exige doble
+    confirmación y bloquea si hay préstamos/reservas.
 end note
 
 @enduml

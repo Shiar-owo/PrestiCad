@@ -1,5 +1,5 @@
 @startuml
-title Contexto: Sistema de Garantías\n<b>Modelo de Dominio DDD</b>
+title Contexto: Sistema de Garantías\n<b>Modelo de Dominio DDD — PrestiCad</b>
 
 skinparam {
   shadowing false
@@ -45,37 +45,43 @@ skinparam arrow {
 
 class Garantia <<Aggregate Root>> {
   --
-  __ Identidad __
+  __ Identidad y Vínculos (CheckConstraint) __
   id : Integer
-  prestamo_id : Integer (relación 1:1)
-  __ Clasificacion __
+  prestamo_id : Integer {1:1 PROTECT, nullable}
+  reserva_id : UUID {1:1 PROTECT, nullable}
+  __ Clasificación __
   -tipo : TipoGarantia
   -estado : EstadoGarantia
-  __ Datos __
-  fechaRegistro : DateTime
-  documento_identidad : PDF privado
-  compromiso_responsabilidad : PDF privado
+  __ Documentos Privados (≤ 4 MB total) __
+  -documentos : DocumentosGarantia
+  fecha_registro : DateTime
+  created_at : DateTime
   --
-  +registrar(prestamo, documentos) : Garantia
-  +verificar() : Boolean
-  +estaRegistrada() : Boolean
+  +crearGarantiaRegistrada(pdfs, prestamo?, reserva?) : Garantia
+  +reutilizarDesdeReserva(prestamo) : Garantia
+  +actualizarDocumento(tipo, archivo?, eliminar?) : Garantia
+  +obtenerDocumentoProtegido(tipo) : File
+  +estaCompleta() : Boolean
 }
 
 class TipoGarantia <<Value Object>> {
-  DOCUMENTO_IDENTIDAD
-  COMPROMISO_RESPONSABILIDAD
   DOCUMENTO_Y_COMPROMISO
-  --
-  +esDocumental() : Boolean
 }
 
 class EstadoGarantia <<Value Object>> {
   PENDIENTE
   REGISTRADA
-  LIBERADA
-  RETENIDA
   --
-  +estaActiva() : Boolean
+  +estaCompleta() : Boolean
+}
+
+class DocumentosGarantia <<Value Object>> {
+  documento_identidad : PDF privado
+  compromiso_responsabilidad : PDF privado
+  __ Validaciones __
+  formato = PDF (%PDF-)
+  tamano_max_solicitud = 4 MB
+  almacenamiento = Privado (local / Cloudinary)
 }
 
 ' ============================================================
@@ -84,55 +90,44 @@ class EstadoGarantia <<Value Object>> {
 
 Garantia *-- TipoGarantia
 Garantia *-- EstadoGarantia
+Garantia *-- DocumentosGarantia
 
 ' ============================================================
 ' REGLAS DE NEGOCIO
 ' ============================================================
 
 note top of Garantia
-  <b>Implementado en HU09</b>
-  ═══════════════════════════════════════
-  Cada préstamo tiene como máximo una garantía.
-  La garantía contiene los dos PDF requeridos;
-  se almacena fuera de la ruta pública de medios
-  y su descarga requiere autorización.
-  HU09 cubre el estado PENDIENTE → REGISTRADA;
-  la liberación o retención pertenece a flujos posteriores.
-  ──────────────────────────────────────
-  <b>RN05 - Registro de Garantías</b>
-  ═══════════════════════════════════════
-  Para préstamos de equipos de alto valor
-  (laptops, proyectores, cámaras) o
-  préstamos por Excepción Académica:
-  ──────────────────────────────────────
-  Se requiere <b>registro y entrega
-  obligatoria</b> de:
-  • Documento de identidad
-  • Compromiso de responsabilidad firmado
-  ──────────────────────────────────────
-  Antes de cambiar el estado del
-  préstamo a <b>"Activo"</b>
+  <b>RN05 - Registro y Reutilización de Garantías (HU09, HU13)</b>
+  ═════════════════════════════════════════════════════════════
+  • Obligatoria en dos casos:
+    1) Materiales de <b>Alto Valor</b> (`precio > S/ 400`,
+       `UMBRAL_PRECIO_ALTO_VALOR = 400`).
+    2) <b>Excepción Académica</b> (usuario en Tier Restringido o
+       Estándar solicitando material de Tier superior, sin importar precio).
+  • Restricción en BD (`garantia_prestamo_o_reserva_chk`):
+    debe estar asociada a un `Prestamo`, a una `Reserva`, o a ambos.
+  • En reservas excepcionales los 2 PDFs se cargan al solicitar y se
+    <b>reutilizan automáticamente</b> al convertir la reserva en préstamo.
 end note
 
-note right of CompromisoResponsabilidad
-  <b>RF09 - Garantía</b>
-  ═══════════════════════════════════════
-  El sistema debe registrar la garantía
-  dejada por el usuario al solicitar
-  un préstamo, cuando corresponda.
-  ──────────────────────────────────────
-  <b>Casos que requieren garantía:</b>
-  • Equipos de alto valor
-  • Excepción Académica (Tier Restringido
-    accediendo a bien de Tier Superior)
+note right of DocumentosGarantia
+  <b>Seguridad y Almacenamiento Privado (`storage.py`)</b>
+  ═══════════════════════════════════════════════════════
+  • Los PDFs se guardan con nombre UUID fuera de `/media/`
+    público (`backend/privado/garantias/` en local y
+    `AlmacenamientoPrivadoGarantiasCloudinary` en producción).
+  • Descarga autorizada solo a Gestor, Administrador o
+    prestatario titular del préstamo/reserva.
 end note
 
 note left of EstadoGarantia
-  <b>Ciclo de vida de garantía</b>
-  ═══════════════════════════════════════
-  PENDIENTE → REGISTRADA → LIBERADA
-                         ↘ RETENIDA
-    (cuando hay daño del material)
+  <b>Ciclo de Vida y Edición Controlada</b>
+  ═══════════════════════════════════════════════════════
+  • Al registrar ambos PDFs nace en `REGISTRADA`.
+  • Mientras el préstamo siga <b>activo/vencido</b>, Gestor/Admin
+    puede reemplazar o eliminar 1 PDF (debe conservar al menos
+    uno; si queda solo uno pasa a `PENDIENTE`).
+  • En préstamos <b>devueltos</b> la garantía es de solo lectura (409).
 end note
 
 @enduml

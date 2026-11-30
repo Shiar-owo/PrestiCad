@@ -1,5 +1,5 @@
 @startuml
-title Contexto: Gestión de Usuarios\n<b>Modelo de Dominio DDD</b>
+title Contexto: Identidad y Acceso (Usuarios)\n<b>Modelo de Dominio DDD — PrestiCad</b>
 
 skinparam {
   shadowing false
@@ -17,6 +17,12 @@ skinparam class<<Aggregate Root>> {
   FontColor #F57F17
   FontStyle bold
   BorderThickness 2
+}
+
+skinparam class<<Entity>> {
+  BackgroundColor #E1F5FE
+  BorderColor #0288D1
+  FontColor #01579B
 }
 
 skinparam class<<Value Object>> {
@@ -40,69 +46,128 @@ skinparam arrow {
 }
 
 ' ============================================================
-' AGREGADOS Y OBJETOS DE VALOR
+' AGREGADOS, ENTIDADES Y OBJETOS DE VALOR
 ' ============================================================
 
 class Usuario <<Aggregate Root>> {
   --
   __ Identidad __
-  id : UUID
+  id : Integer
+  dni : String(8) {unique}
   nombre : String
-  email : String
-  contrasena : String
-  __ Estado __
-  activo : Boolean
-  fechaRegistro : DateTime
-  __ Dominio __
-  -tipoUsuario : TipoUsuario
-  -perfil : Perfil
+  apellido : String
+  email : Email {unique}
+  __ Estado y Afiliación __
+  -tipo : TipoUsuario
+  -estado : EstadoUsuario
+  -contacto : DatosContacto
+  rol_id : Integer (FK Rol)
+  __ Reputación (sincronizada por BC Reputación) __
+  reputacion_puntaje : Integer [-350..350]
+  reputacion_tier : Tier
+  __ Metadata __
+  created_at : DateTime
+  updated_at : DateTime
   --
-  +registrar(tipo) : Usuario
-  +actualizarPerfil(datos) : void
+  +registrar(datos) : Usuario
+  +actualizarPerfil(datos) : Usuario
+  +cambiarRol(nuevoRol) : Usuario
+  +cambiarEstado(nuevoEstado) : Usuario
   +estaActivo() : Boolean
+}
+
+class Rol <<Entity>> {
+  --
+  __ Identidad __
+  id : Integer
+  -nombre : NombreRol {unique}
+  descripcion : String
+}
+
+class Credencial <<Entity>> {
+  --
+  __ Identidad __
+  id : Integer
+  usuario_id : Integer {1:1}
+  email : Email {unique}
+  __ Seguridad __
+  password_hash : String
+  failed_attempts : Integer
+  locked_until : DateTime
+  --
+  +verificarPassword(clave) : Boolean
+  +registrarFallo() : void
+  +estaBloqueada(ahora) : Boolean
+  +reiniciarIntentos() : void
+}
+
+class NombreRol <<Value Object>> {
+  PRESTATARIO
+  GESTOR (Gestor de Almacén)
+  ADMINISTRADOR
 }
 
 class TipoUsuario <<Value Object>> {
   ALUMNO
   DOCENTE
   ADMINISTRATIVO
-  GESTOR_ALMACEN
-  ADMINISTRADOR_SISTEMA
 }
 
-class Perfil <<Value Object>> {
-  telefono : String
-  direccion : String
-  carrera : String
-  departamento : String
+class EstadoUsuario <<Value Object>> {
+  ACTIVO
+  INACTIVO
+  SUSPENDIDO
+}
+
+class DatosContacto <<Value Object>> {
+  telefono : String (E.164, obligatorio)
+  telefono_secundario : String
+  telefono_terciario : String
+  email_secundario : Email
+  facultad : String
+  departamento_carrera : String
+  foto_perfil : Image (≤ 4 MB)
 }
 
 ' ============================================================
 ' RELACIONES
 ' ============================================================
 
+Usuario "1" *-- "1" Credencial : autentica con >
+Usuario "0..*" --> "1" Rol : tiene rol >
+Rol *-- NombreRol
 Usuario *-- TipoUsuario
-Usuario *-- Perfil
+Usuario *-- EstadoUsuario
+Usuario *-- DatosContacto
 
 ' ============================================================
 ' REGLAS DE NEGOCIO
 ' ============================================================
 
 note top of Usuario
-  <b>Identidad y Acceso — BC Genérico</b>
+  <b>Identidad y Acceso — BC Genérico (HU01, HU02, HU03)</b>
+  ═══════════════════════════════════════════════════════
+  • Registro público exige correo institucional `@unsa.edu.pe`,
+    DNI único (8 dígitos) y teléfono obligatorio normalizado a E.164.
+  • Alta administrativa (Admin) permite crear cuentas con rol
+    elegible y dominio distinto previa confirmación.
+  • Un administrador NO puede modificar su propio rol ni desactivarse.
+  • No se permite eliminar/inactivar si existen préstamos activos.
+  ───────────────────────────────────────────────────────
+  <b>Separación de responsabilidades:</b>
+  • El cálculo de puntaje, tope semanal, cambio de Tier y el log
+    `TransaccionReputacion` pertenecen al BC <b>Reputación</b>.
+  • Los límites de cupos activos se consultan a Préstamos y Reservas.
+end note
+
+note right of Credencial
+  <b>Política de Seguridad y Sesión</b>
   ═══════════════════════════════════════
-  Responsabilidad: ¿quién es y puede
-  entrar al sistema?
-  ──────────────────────────────────────
-  <b>NO contiene:</b>
-  ● Puntaje de reputación → PerfilDeReputacion
-  ● Tier → PerfilDeReputacion
-  ● Historial de préstamos → BC Préstamos
-  ──────────────────────────────────────
-  La reputación se gestiona en el
-  BC <b>Reputación y Confianza</b> a través
-  del aggregate PerfilDeReputacion
-  (relación 1:1 por usuarioId)
+  • Contraseñas hasheadas con Django PBKDF2.
+  • Bloqueo temporal de <b>15 minutos</b> tras
+    <b>5 intentos fallidos</b> consecutivos.
+  • Sesión basada en cookies HTTP-only con
+    expiración por inactividad (<b>30 min</b>).
 end note
 
 @enduml

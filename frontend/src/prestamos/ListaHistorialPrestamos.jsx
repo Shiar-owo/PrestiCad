@@ -16,8 +16,7 @@ export default function ListaHistorialPrestamos({
   puedeEditarGarantia = false,
 }) {
   if (seleccionado) {
-    const puedeDevolver =
-      Boolean(onDevolucion) && esDevoluble(seleccionado.estado)
+    const estaEnLista = prestamos.some((prestamo) => prestamo.id === seleccionado.id)
     const anterior = obtenerPrestamoAdyacente(prestamos, seleccionado.id, 'anterior')
     const siguiente = obtenerPrestamoAdyacente(prestamos, seleccionado.id, 'siguiente')
 
@@ -27,12 +26,12 @@ export default function ListaHistorialPrestamos({
         onVolver={() => onSeleccionar(null)}
         prestamo={seleccionado}
         puedeEditarGarantia={puedeEditarGarantia}
-        onAnterior={anterior ? () => onSeleccionar(anterior) : onAnteriorPagina}
-        onSiguiente={siguiente ? () => onSeleccionar(siguiente) : onSiguientePagina}
-        hayAnterior={Boolean(anterior) || hayPaginaAnterior}
-        haySiguiente={Boolean(siguiente) || hayPaginaSiguiente}
+        onAnterior={estaEnLista ? (anterior ? () => onSeleccionar(anterior) : onAnteriorPagina) : null}
+        onSiguiente={estaEnLista ? (siguiente ? () => onSeleccionar(siguiente) : onSiguientePagina) : null}
+        hayAnterior={estaEnLista && (Boolean(anterior) || hayPaginaAnterior)}
+        haySiguiente={estaEnLista && (Boolean(siguiente) || hayPaginaSiguiente)}
         onDevolucion={
-          puedeDevolver ? () => onDevolucion(seleccionado.id) : undefined
+          onDevolucion ? () => onDevolucion(seleccionado.id) : undefined
         }
       />
     )
@@ -145,7 +144,10 @@ export default function ListaHistorialPrestamos({
             <button
               type="button"
               className="flex-1 text-sm font-medium text-acento-700 hover:text-acento-900 dark:text-acento-300 dark:hover:text-acento-100 underline underline-offset-4 px-3 py-2 rounded-lg hover:bg-acento-50 dark:hover:bg-acento-900/20 transition-colors"
-              onClick={() => onSeleccionar(prestamo)}
+              onClick={(evento) => {
+                evento.stopPropagation()
+                onSeleccionar(prestamo)
+              }}
             >
               Ver detalle
             </button>
@@ -153,7 +155,10 @@ export default function ListaHistorialPrestamos({
               <button
                 type="button"
                 className="flex-1 text-sm font-medium text-marca-700 hover:text-marca-900 dark:text-marca-300 dark:hover:text-marca-100 px-3 py-2 rounded-lg hover:bg-marca-50 dark:hover:bg-marca-900/20 transition-colors border border-marca-200 dark:border-marca-800"
-                onClick={() => onDevolucion(prestamo.id)}
+                onClick={(evento) => {
+                  evento.stopPropagation()
+                  onDevolucion(prestamo.id)
+                }}
               >
                 Devolver
               </button>

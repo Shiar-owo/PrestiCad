@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { CalendarDays, Package, Search } from 'lucide-react'
 import { Link } from 'react-router'
 
@@ -12,6 +12,7 @@ import Skeleton from '../components/ui/Skeleton'
 import Tarjeta from '../components/ui/Tarjeta'
 import ControlesPaginacion from '../components/ui/ControlesPaginacion'
 import useTituloPagina from '../hooks/useTituloPagina'
+import { normalizarTextoBusqueda } from '../reservas/busquedaTexto'
 import { ETIQUETAS_ESTADO_RESERVA, textoEstadoReserva, formatearFechaReserva } from '../reservas/estadoReserva'
 
 const TAMANO_PAGINA = 25
@@ -40,6 +41,9 @@ export default function HistorialReservas() {
   const [dni, setDni] = useState('')
   const [nombre, setNombre] = useState('')
   const [material, setMaterial] = useState('')
+  const [materialesCatalogo, setMaterialesCatalogo] = useState([])
+  const [sugerenciasMaterialAbiertas, setSugerenciasMaterialAbiertas] = useState(false)
+  const contenedorMaterialRef = useRef(null)
   const [fechaDesde, setFechaDesde] = useState('')
   const [fechaHasta, setFechaHasta] = useState('')
   const [pagina, setPagina] = useState(1)
@@ -49,26 +53,83 @@ export default function HistorialReservas() {
 
   useEffect(() => {
     let activa = true
+    api
+      .get('/materiales/')
+      .then((datos) => {
+        if (!activa) return
+        const lista = Array.isArray(datos)
+          ? datos
+          : Array.isArray(datos?.results)
+            ? datos.results
+            : []
+        setMaterialesCatalogo(lista)
+      })
+      .catch(() => {})
+    return () => {
+      activa = false
+    }
+  }, [])
+
+  useEffect(() => {
+    function manejarClickFuera(evento) {
+      if (
+        contenedorMaterialRef.current &&
+        !contenedorMaterialRef.current.contains(evento.target)
+      ) {
+        setSugerenciasMaterialAbiertas(false)
+      }
+    }
+    function manejarTecla(evento) {
+      if (evento.key === 'Escape') setSugerenciasMaterialAbiertas(false)
+    }
+    document.addEventListener('mousedown', manejarClickFuera)
+    document.addEventListener('keydown', manejarTecla)
+    return () => {
+      document.removeEventListener('mousedown', manejarClickFuera)
+      document.removeEventListener('keydown', manejarTecla)
+    }
+  }, [])
+
+  const sugerenciasMaterial = useMemo(() => {
+    const termino = normalizarTextoBusqueda(material)
+    if (!termino) return []
+    return materialesCatalogo
+      .filter(
+        (item) =>
+          normalizarTextoBusqueda(item.nombre).includes(termino) ||
+          normalizarTextoBusqueda(item.codigo_material).includes(termino),
+      )
+      .slice(0, 8)
+  }, [materialesCatalogo, material])
+
+  useEffect(() => {
+    let activa = true
     if (rangoInvalido) {
       setConsulta({ cargando: false, error: 'La fecha inicial no puede ser posterior a la fecha final.', datos: null })
       return () => { activa = false }
     }
-    setConsulta((actual) => ({ ...actual, cargando: true, error: '' }))
-    const params = new URLSearchParams({ page: String(pagina), page_size: String(TAMANO_PAGINA), estado })
-    if (dni.trim()) params.set('dni', dni.trim())
-    if (nombre.trim()) params.set('nombre', nombre.trim())
-    if (material.trim()) params.set('material', material.trim())
-    if (fechaDesde) params.set('recojo_desde', fechaDesde)
-    if (fechaHasta) params.set('recojo_hasta', fechaHasta)
-    api.get(`/reservas/historial/?${params.toString()}`)
-      .then((datos) => {
-        if (!Array.isArray(datos?.results) || !Number.isInteger(datos?.count)) throw new Error('Respuesta inválida')
-        if (activa) setConsulta({ cargando: false, error: '', datos })
-      })
-      .catch(() => {
-        if (activa) setConsulta((actual) => ({ ...actual, cargando: false, error: 'No fue posible consultar el historial de reservas.' }))
-      })
-    return () => { activa = false }
+    const hayTexto = Boolean(dni.trim() || nombre.trim() || material.trim())
+    const temporizador = window.setTimeout(() => {
+      setConsulta((actual) => ({ ...actual, cargando: true, error: '' }))
+      const params = new URLSearchParams({ page: String(pagina), page_size: String(TAMANO_PAGINA), estado })
+      if (dni.trim()) params.set('dni', dni.trim())
+      if (nombre.trim()) params.set('nombre', nombre.trim())
+      if (material.trim()) params.set('material', material.trim())
+      if (fechaDesde) params.set('recojo_desde', fechaDesde)
+      if (fechaHasta) params.set('recojo_hasta', fechaHasta)
+      api.get(`/reservas/historial/?${params.toString()}`)
+        .then((datos) => {
+          if (!Array.isArray(datos?.results) || !Number.isInteger(datos?.count)) throw new Error('Respuesta inválida')
+          if (activa) setConsulta({ cargando: false, error: '', datos })
+        })
+        .catch(() => {
+          if (activa) setConsulta((actual) => ({ ...actual, cargando: false, error: 'No fue posible consultar el historial de reservas.' }))
+        })
+    }, hayTexto ? 250 : 0)
+    return () => {
+      activa = false
+      window.clearTimeout(temporizador)
+    }
   }, [estado, dni, nombre, material, fechaDesde, fechaHasta, pagina, intento, rangoInvalido])
 
   function cambiarFiltro(setter, valor) {
@@ -140,27 +201,79 @@ export default function HistorialReservas() {
               setDni('')
             }}
           />
-          <label className="text-xs font-semibold text-texto">Material
-            <div className="relative"><Search aria-hidden="true" className="absolute left-3 top-3 size-4 text-texto-suave" /><input value={material} onChange={(e) => cambiarFiltro(setMaterial, e.target.value)} className={`${campoClase()} pl-9`} placeholder="Nombre o código" /></div>
-          </label>
+          <div className="relative" ref={contenedorMaterialRef}>
+            <label htmlFor="buscar-material-historial-reservas" className="block text-xs font-semibold text-texto">
+              Material
+            </label>
+            <div className="relative">
+              <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-3 size-4 text-texto-suave" />
+              <input
+                id="buscar-material-historial-reservas"
+                type="search"
+                value={material}
+                onChange={(e) => {
+                  const valor = e.target.value
+                  cambiarFiltro(setMaterial, valor)
+                  setSugerenciasMaterialAbiertas(Boolean(valor.trim()))
+                }}
+                onFocus={() => setSugerenciasMaterialAbiertas(Boolean(material.trim()))}
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={sugerenciasMaterialAbiertas && sugerenciasMaterial.length > 0}
+                aria-controls="sugerencias-material-historial-reservas"
+                className={`${campoClase()} pl-9`}
+                placeholder="Nombre o código"
+              />
+            </div>
+            {sugerenciasMaterialAbiertas && sugerenciasMaterial.length > 0 && (
+              <ul
+                id="sugerencias-material-historial-reservas"
+                role="listbox"
+                aria-label="Materiales coincidentes"
+                className="absolute left-0 right-0 top-full z-40 mt-1 max-h-60 divide-y divide-borde overflow-y-auto rounded-xl border border-borde bg-white shadow-2xl ring-1 ring-black/5 dark:bg-superficie"
+              >
+                {sugerenciasMaterial.map((item) => (
+                  <li key={item.id} role="option" aria-selected="false">
+                    <button
+                      type="button"
+                      onMouseDown={(evento) => evento.preventDefault()}
+                      onClick={() => {
+                        cambiarFiltro(setMaterial, item.nombre)
+                        setSugerenciasMaterialAbiertas(false)
+                      }}
+                      className="grid w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2.5 px-3.5 py-2.5 text-left transition-colors hover:bg-acento-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-acento-600 focus-visible:outline-offset-[-2px] dark:hover:bg-acento-500/10 cursor-pointer"
+                    >
+                      <span className="rounded-md border border-borde/40 bg-superficie-alta px-2 py-0.5 font-mono text-xs font-bold text-texto">
+                        {item.codigo_material}
+                      </span>
+                      <span className="min-w-0 truncate text-sm font-semibold text-texto">
+                        {item.nombre}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
           <label className="text-xs font-semibold text-texto">Recojo desde
-            <input type="date" value={fechaDesde} onChange={(e) => cambiarFiltro(setFechaDesde, e.target.value)} className={campoClase()} />
+            <input type="date" value={fechaDesde} max={fechaHasta || undefined} onChange={(e) => cambiarFiltro(setFechaDesde, e.target.value)} className={campoClase()} />
           </label>
           <label className="text-xs font-semibold text-texto">Recojo hasta
-            <input type="date" value={fechaHasta} onChange={(e) => cambiarFiltro(setFechaHasta, e.target.value)} className={campoClase()} />
+            <input type="date" value={fechaHasta} min={fechaDesde || undefined} onChange={(e) => cambiarFiltro(setFechaHasta, e.target.value)} className={campoClase()} />
           </label>
         </div>
         {hayFiltros && <div className="flex justify-end">
-          <Boton variante="secundario" tamanio="pequeno" onClick={limpiarFiltros}>Limpiar filtros</Boton>
+          <Boton variante="secundario" tamanio="pequeno" onClick={() => { limpiarFiltros(); setSugerenciasMaterialAbiertas(false) }}>Limpiar filtros</Boton>
         </div>}
       </Tarjeta>
 
       {consulta.error && <ErrorAlerta mensaje={consulta.error} />}
       {consulta.error && !rangoInvalido && <Boton variante="secundario" onClick={() => setIntento((v) => v + 1)}>Reintentar</Boton>}
-      {consulta.cargando ? <div className="space-y-3" role="status"><Skeleton className="h-36 rounded-xl" /><Skeleton className="h-36 rounded-xl" /></div> : null}
+      {consulta.cargando && !consulta.datos ? <div className="space-y-3" role="status"><Skeleton className="h-36 rounded-xl" /><Skeleton className="h-36 rounded-xl" /></div> : null}
+      {consulta.cargando && consulta.datos && <p className="text-xs text-texto-suave" role="status" aria-live="polite">Actualizando historial…</p>}
       {!consulta.cargando && !consulta.error && reservas.length === 0 && <EstadoVacio titulo="Sin reservas para esta búsqueda" mensaje="Prueba con otros filtros para consultar el historial." />}
 
-      {!consulta.cargando && reservas.length > 0 && (
+      {reservas.length > 0 && (
         <ul className="grid gap-4">
           {reservas.map((reserva) => {
             const motivo = valorMotivo(reserva)

@@ -1469,3 +1469,73 @@ class BloqueoMorosidadReservasTestCase(TestCase):
         self.assertEqual(tx.puntos_delta, -20)
         self.assertEqual(tx.reserva_id, str(reserva.id))
 
+
+class BusquedaTildesReservasAPITestCase(APITestCase):
+    """Verifica que las búsquedas por nombre/material en reservas ignoren tildes."""
+
+    def setUp(self):
+        self.gestor = crear_usuario("gestor_tildes@unsa.edu.pe", "99100001", rol="gestor")
+        self.prestatario = crear_usuario(
+            "jesus.marquez@unsa.edu.pe",
+            "99100002",
+            nombre="Jesús",
+            apellido="Márquez Agüero",
+            reputacion_tier="estandar",
+        )
+        self.material = crear_material(
+            nombre="Cámara Fotográfica Óptica",
+            codigo_material="EQ-CAM-TLD",
+            tier_minimo_requerido="estandar",
+        )
+        self.inicio, self.fin = _rango_reserva_futuro()
+        self.reserva = crear_reserva(
+            usuario=self.prestatario,
+            material_id=self.material.id,
+            justificacion="Práctica de fotografía",
+            fecha_inicio=self.inicio,
+            fecha_fin=self.fin,
+        )
+
+    def _iniciar_sesion(self, usuario):
+        sesion = self.client.session
+        sesion[CLAVE_SESION_USUARIO_ID] = usuario.id
+        sesion[CLAVE_SESION_ULTIMA_ACTIVIDAD] = timezone.now().isoformat()
+        sesion.save()
+
+    def test_historial_y_cola_encuentran_prestatario_sin_tildes(self):
+        self._iniciar_sesion(self.gestor)
+
+        resp_historial = self.client.get(
+            "/api/reservas/historial/",
+            {"nombre": "jesus marquez aguero"},
+        )
+        self.assertEqual(resp_historial.status_code, 200)
+        self.assertEqual(
+            [item["id"] for item in resp_historial.json()["results"]],
+            [str(self.reserva.id)],
+        )
+
+        resp_cola = self.client.get(
+            "/api/reservas/cola/",
+            {"page_confirmadas": 1, "nombre": "jesus marquez"},
+        )
+        self.assertEqual(resp_cola.status_code, 200)
+        self.assertEqual(
+            [item["id"] for item in resp_cola.json()["reservas_confirmadas"]],
+            [str(self.reserva.id)],
+        )
+
+    def test_mis_reservas_encuentra_material_sin_tildes(self):
+        self._iniciar_sesion(self.prestatario)
+
+        resp = self.client.get(
+            "/api/reservas/mis-reservas/",
+            {"nombre": "camara optica"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(
+            [item["id"] for item in resp.json()["results"]],
+            [str(self.reserva.id)],
+        )
+
+

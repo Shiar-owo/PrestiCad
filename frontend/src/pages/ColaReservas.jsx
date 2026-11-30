@@ -370,16 +370,20 @@ export default function ColaReservas({ modo = 'todas' }) {
       <Tarjeta id="disponibilidad" className="space-y-4 p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borde pb-3">
           <div>
-            <h3 className="text-base font-bold text-texto">Filtrar reservas</h3>
+            <h3 className="text-base font-bold text-texto">
+              {modo === 'disponibilidad' ? 'Filtrar materiales' : 'Filtrar reservas'}
+            </h3>
             <p className="mt-0.5 text-xs text-texto-suave">
-              Busca por material, DNI o nombre del prestatario.
+              {modo === 'disponibilidad'
+                ? 'Busca por nombre o código del material para consultar su disponibilidad.'
+                : 'Busca por material, DNI o nombre del prestatario.'}
             </p>
           </div>
           <span className="rounded-full bg-superficie-alta px-3 py-1 text-xs font-semibold text-texto-suave">
             {materialesFiltrados.length} materiales
           </span>
         </div>
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div className={`grid gap-4 ${modo === 'disponibilidad' ? 'max-w-xl' : 'md:grid-cols-2 xl:grid-cols-3'}`}>
           <div className="relative" ref={contenedorMaterialRef}>
             <label
               htmlFor="buscar-material-cola"
@@ -453,7 +457,7 @@ export default function ColaReservas({ modo = 'todas' }) {
             )}
           </div>
 
-          <SelectorPrestatario
+          {modo !== 'disponibilidad' && <SelectorPrestatario
             incluirInactivos
             valor={busquedaDni}
             etiqueta="Buscar por DNI"
@@ -463,9 +467,9 @@ export default function ColaReservas({ modo = 'todas' }) {
               setPaginaExcepciones(1)
               setPaginaConfirmadas(1)
             }}
-          />
+          />}
 
-          <SelectorPrestatario
+          {modo !== 'disponibilidad' && <SelectorPrestatario
             modo="nombre"
             incluirInactivos
             valor={busquedaNombre}
@@ -481,9 +485,9 @@ export default function ColaReservas({ modo = 'todas' }) {
               setPaginaExcepciones(1)
               setPaginaConfirmadas(1)
             }}
-          />
+          />}
         </div>
-        {(materialIdSeleccionado || hayFiltrosPrestatario) && (
+        {(materialIdSeleccionado || (modo !== 'disponibilidad' && hayFiltrosPrestatario)) && (
           <div className="flex flex-wrap justify-end gap-2">
             {materialIdSeleccionado && (
               <Boton
@@ -494,10 +498,10 @@ export default function ColaReservas({ modo = 'todas' }) {
                   seleccionarMaterial('')
                 }}
               >
-                Quitar filtro de material
+                Limpiar filtros
               </Boton>
             )}
-            {hayFiltrosPrestatario && (
+            {modo !== 'disponibilidad' && hayFiltrosPrestatario && (
               <Boton
                 variante="secundario"
                 tamanio="pequeno"
@@ -508,7 +512,7 @@ export default function ColaReservas({ modo = 'todas' }) {
                   setPaginaConfirmadas(1)
                 }}
               >
-                Limpiar filtros de prestatario
+                Limpiar filtros
               </Boton>
             )}
           </div>

@@ -23,6 +23,7 @@ export default function SelectorPrestatario({
   ayuda = '',
   requerido = false,
   deshabilitado = false,
+  controlClassName = '',
 }) {
   const id = useId()
   const contenedorRef = useRef(null)
@@ -128,6 +129,7 @@ export default function SelectorPrestatario({
           maxLength={modo === 'nombre' ? 100 : 8}
           requerido={requerido}
           deshabilitado={deshabilitado}
+          controlClassName={controlClassName}
           role="combobox"
           aria-autocomplete="list"
           aria-expanded={sugerencias.length > 0}

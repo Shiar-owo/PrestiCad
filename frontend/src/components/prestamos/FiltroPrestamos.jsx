@@ -8,14 +8,20 @@ const OPCIONES = [
   { valor: 'devuelto', etiqueta: 'Devuelto' },
 ]
 
-export default function FiltroPrestamos({ estado, onCambiar }) {
+export default function FiltroPrestamos({
+  estado,
+  onCambiar,
+  className = 'w-full sm:w-60',
+  controlClassName = '',
+}) {
   return (
     <Campo
       etiqueta="Filtrar por estado"
       opciones={OPCIONES}
       valor={estado}
       onCambio={(evento) => onCambiar(evento.target.value)}
-      className="w-full sm:w-60"
+      className={className}
+      controlClassName={controlClassName}
     />
   )
 }

@@ -13,6 +13,7 @@ function Campo({
   deshabilitado = false,
   requerido = false,
   className = '',
+  controlClassName = '',
   ...rest
 }) {
   const identificador = useId()
@@ -42,7 +43,7 @@ function Campo({
           disabled={deshabilitado}
           aria-invalid={hayError}
           aria-describedby={etiquetaAyuda ? `${identificador}-ayuda` : undefined}
-          className={clasesControl}
+          className={`${clasesControl} ${controlClassName}`}
           onChange={onCambio}
           {...rest}
         >
@@ -66,7 +67,7 @@ function Campo({
           disabled={deshabilitado}
           aria-invalid={hayError}
           aria-describedby={etiquetaAyuda ? `${identificador}-ayuda` : undefined}
-          className={`${clasesControl} resize-y`}
+          className={`${clasesControl} ${controlClassName} resize-y`}
           onChange={onCambio}
           {...rest}
         />
@@ -80,7 +81,7 @@ function Campo({
           disabled={deshabilitado}
           aria-invalid={hayError}
           aria-describedby={etiquetaAyuda ? `${identificador}-ayuda` : undefined}
-          className={clasesControl}
+          className={`${clasesControl} ${controlClassName}`}
           onChange={onCambio}
           {...rest}
         />

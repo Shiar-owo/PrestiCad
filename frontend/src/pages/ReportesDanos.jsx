@@ -197,7 +197,7 @@ function ReportesDanos() {
                   cambiarFiltro('dni', '')
                 }}
               >
-                Quitar filtro de prestatario
+                Limpiar filtros
               </Boton>
             )}
           </div>

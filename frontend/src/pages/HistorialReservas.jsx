@@ -70,6 +70,18 @@ export default function HistorialReservas() {
     setPagina(1)
   }
 
+  const hayFiltros = estado !== 'todos' || dni || nombre || material || fechaDesde || fechaHasta
+
+  function limpiarFiltros() {
+    setEstado('todos')
+    setDni('')
+    setNombre('')
+    setMaterial('')
+    setFechaDesde('')
+    setFechaHasta('')
+    setPagina(1)
+  }
+
   const reservas = consulta.datos?.results || []
   const total = consulta.datos?.count || 0
 
@@ -107,6 +119,9 @@ export default function HistorialReservas() {
             <input type="date" value={fechaHasta} onChange={(e) => cambiarFiltro(setFechaHasta, e.target.value)} className={campoClase()} />
           </label>
         </div>
+        {hayFiltros && <div className="flex justify-end">
+          <Boton variante="secundario" tamanio="pequeno" onClick={limpiarFiltros}>Limpiar filtros</Boton>
+        </div>}
       </Tarjeta>
 
       {consulta.error && <ErrorAlerta mensaje={consulta.error} />}

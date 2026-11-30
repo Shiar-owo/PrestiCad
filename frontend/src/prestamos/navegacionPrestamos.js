@@ -29,7 +29,7 @@ export const OPCIONES_GESTION_PRESTAMOS = [
   },
   {
     id: 'reportes',
-    etiqueta: 'Reportes',
+    etiqueta: 'Reportes de daños',
     a: '/panel/reportes',
     descripcion: 'Listado y descarga de reportes PDF por daños en devoluciones.',
     roles: ['gestor', 'administrador'],

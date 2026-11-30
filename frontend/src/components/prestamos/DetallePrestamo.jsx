@@ -3,6 +3,7 @@ import { ArrowLeft, ChevronLeft, ChevronRight, ExternalLink, RotateCcw, Trash2, 
 
 import { api, ErrorApi } from '../../api/client'
 import { ETIQUETAS_ESTADO, esMaterialAltoValor } from '../../constantes/catalogo'
+import { esDevoluble } from '../../constantes/devolucion'
 import {
   DURACION_MAXIMA_PRESTAMO_MINUTOS,
   formatearDuracionMinutos,
@@ -405,24 +406,26 @@ export default function DetallePrestamo({
                         <span className="text-base font-semibold text-texto">{material?.color || 'No registrado'}</span>
                       </td>
                     </tr>
-                    <tr className="border-b border-borde/50 last:border-0">
-                      <td className="w-1/3 p-1">
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-texto-suave block mb-0.5">
-                          Estado
-                        </span>
-                        <span className="text-sm">
-                          <BadgeEstado estado={instancia.estado_display || instancia.estado} texto={instancia.estado_display || instancia.estado} className="text-[10px]" />
-                        </span>
-                      </td>
-                      <td className="w-2/3 p-1">
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-texto-suave block mb-0.5">
-                          Número de serie
-                        </span>
-                        <span className="text-base font-bold text-texto">
-                          {instancia.numero_serie || 'No registrado'}
-                        </span>
-                      </td>
-                    </tr>
+                    {instancia && (
+                      <tr className="border-b border-borde/50 last:border-0">
+                        <td className="w-1/3 p-1">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-texto-suave block mb-0.5">
+                            Estado
+                          </span>
+                          <span className="text-sm">
+                            <BadgeEstado estado={instancia.estado_display || instancia.estado} texto={instancia.estado_display || instancia.estado} className="text-[10px]" />
+                          </span>
+                        </td>
+                        <td className="w-2/3 p-1">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-texto-suave block mb-0.5">
+                            Número de serie
+                          </span>
+                          <span className="text-base font-bold text-texto">
+                            {instancia.numero_serie || 'No registrado'}
+                          </span>
+                        </td>
+                      </tr>
+                    )}
                     <tr className="border-b border-borde/50 last:border-0">
                       <td className="w-1/3 p-1">
                         <span className="text-[11px] font-bold uppercase tracking-wider text-texto-suave block mb-0.5">
@@ -863,7 +866,7 @@ export default function DetallePrestamo({
             )}
           </section>
 
-          {onDevolucion && (
+          {onDevolucion && esDevoluble(estado) && (
             <div className="mt-3 flex justify-end">
               <Boton
                 tipo="button"

@@ -128,6 +128,23 @@ export default function ColaReservas({ modo = 'todas' }) {
   }, [])
 
   useEffect(() => {
+    setAccionConMotivo(null)
+    setErrorAccion('')
+    if (modo === 'disponibilidad') {
+      setBusquedaDni('')
+      setBusquedaNombre('')
+      setPaginaExcepciones(1)
+      setPaginaConfirmadas(1)
+    }
+  }, [modo])
+
+  useEffect(() => {
+    if (modo === 'disponibilidad') {
+      setCargandoCola(false)
+      setErrorCola('')
+      return undefined
+    }
+
     let activa = true
     setCargandoCola(true)
     setErrorCola('')
@@ -169,7 +186,7 @@ export default function ColaReservas({ modo = 'todas' }) {
       activa = false
       window.clearTimeout(temporizador)
     }
-  }, [materialIdSeleccionado, recarga, paginaExcepciones, paginaConfirmadas, busquedaDni, busquedaNombre])
+  }, [modo, materialIdSeleccionado, recarga, paginaExcepciones, paginaConfirmadas, busquedaDni, busquedaNombre])
 
   const materialesFiltrados = useMemo(() => {
     const termino = normalizarTextoBusqueda(busquedaMaterial)
@@ -464,6 +481,13 @@ export default function ColaReservas({ modo = 'todas' }) {
             ayuda="Escribe el DNI y elige una coincidencia para filtrar las reservas."
             onCambio={(valor) => {
               setBusquedaDni(valor)
+              if (busquedaNombre) setBusquedaNombre('')
+              setPaginaExcepciones(1)
+              setPaginaConfirmadas(1)
+            }}
+            onSeleccionar={(prestatario) => {
+              setBusquedaDni(prestatario.dni)
+              setBusquedaNombre('')
               setPaginaExcepciones(1)
               setPaginaConfirmadas(1)
             }}
@@ -477,44 +501,34 @@ export default function ColaReservas({ modo = 'todas' }) {
             ayuda="Escribe un nombre y elige una coincidencia para filtrar las reservas."
             onCambio={(valor) => {
               setBusquedaNombre(valor)
+              if (busquedaDni) setBusquedaDni('')
               setPaginaExcepciones(1)
               setPaginaConfirmadas(1)
             }}
             onSeleccionar={(prestatario) => {
               setBusquedaNombre(prestatario.nombre_completo)
+              setBusquedaDni('')
               setPaginaExcepciones(1)
               setPaginaConfirmadas(1)
             }}
           />}
         </div>
-        {(materialIdSeleccionado || (modo !== 'disponibilidad' && hayFiltrosPrestatario)) && (
+        {(materialIdSeleccionado || busquedaMaterial.trim() || (modo !== 'disponibilidad' && hayFiltrosPrestatario)) && (
           <div className="flex flex-wrap justify-end gap-2">
-            {materialIdSeleccionado && (
-              <Boton
-                variante="secundario"
-                tamanio="pequeno"
-                onClick={() => {
-                  setBusquedaMaterial('')
-                  seleccionarMaterial('')
-                }}
-              >
-                Limpiar filtros
-              </Boton>
-            )}
-            {modo !== 'disponibilidad' && hayFiltrosPrestatario && (
-              <Boton
-                variante="secundario"
-                tamanio="pequeno"
-                onClick={() => {
-                  setBusquedaDni('')
-                  setBusquedaNombre('')
-                  setPaginaExcepciones(1)
-                  setPaginaConfirmadas(1)
-                }}
-              >
-                Limpiar filtros
-              </Boton>
-            )}
+            <Boton
+              variante="secundario"
+              tamanio="pequeno"
+              onClick={() => {
+                setBusquedaMaterial('')
+                seleccionarMaterial('')
+                setBusquedaDni('')
+                setBusquedaNombre('')
+                setPaginaExcepciones(1)
+                setPaginaConfirmadas(1)
+              }}
+            >
+              Limpiar filtros
+            </Boton>
           </div>
         )}
       </Tarjeta>
@@ -588,6 +602,32 @@ export default function ColaReservas({ modo = 'todas' }) {
         </Tarjeta>
       )}
 
+      {modo === 'disponibilidad' ? (
+        materialIdSeleccionado ? (
+          <Tarjeta className="space-y-4 p-5 sm:p-6">
+            <div className="flex items-start gap-3 border-b border-borde pb-3">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-acento-100 text-acento-700 dark:bg-acento-500/15 dark:text-acento-300">
+                <Calendar aria-hidden="true" className="size-5" />
+              </span>
+              <div>
+                <h3 className="text-base font-bold text-texto">Disponibilidad por fechas</h3>
+                <p className="mt-0.5 text-xs text-texto-suave">Consulta la ocupación de este material en el calendario.</p>
+              </div>
+            </div>
+            <p className="text-xs text-texto-suave">
+              Vista del calendario de ocupación del material. Los días en verde tienen al menos un
+              ejemplar libre; los días en rojo están completamente reservados o prestados.
+            </p>
+            <CalendarioDisponibilidad key={`${materialIdSeleccionado}-${recarga}`} materialId={materialIdSeleccionado} />
+          </Tarjeta>
+        ) : (
+          <EstadoVacio
+            titulo="Selecciona un material"
+            mensaje="Busca y elige un material por nombre o código para consultar su calendario de disponibilidad."
+          />
+        )
+      ) : (
+        <>
       {cargandoCola && (
         <div className="space-y-3" role="status">
           <Skeleton className="h-24 rounded-xl" />
@@ -600,7 +640,7 @@ export default function ColaReservas({ modo = 'todas' }) {
       {!cargandoCola && cola && (
         <div className="space-y-6">
           {/* Resumen del material y ejemplares libres o vista general */}
-          {modo !== 'disponibilidad' && <Tarjeta className="space-y-5 p-5 sm:p-6">
+          <Tarjeta className="space-y-5 p-5 sm:p-6">
             <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
               <div className="flex min-w-0 items-start gap-4">
                 {cola.material && (
@@ -695,27 +735,7 @@ export default function ColaReservas({ modo = 'todas' }) {
                 )}
               </div>
             )}
-          </Tarjeta>}
-
-          {/* Calendario de disponibilidad del material seleccionado */}
-          {modo === 'disponibilidad' && materialIdSeleccionado && (
-            <Tarjeta className="space-y-4 p-5 sm:p-6">
-              <div className="flex items-start gap-3 border-b border-borde pb-3">
-                <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-acento-100 text-acento-700 dark:bg-acento-500/15 dark:text-acento-300">
-                  <Calendar aria-hidden="true" className="size-5" />
-                </span>
-                <div>
-                  <h3 className="text-base font-bold text-texto">Disponibilidad por fechas</h3>
-                  <p className="mt-0.5 text-xs text-texto-suave">Consulta la ocupación de este material en el calendario.</p>
-                </div>
-              </div>
-              <p className="text-xs text-texto-suave">
-                Vista del calendario de ocupación del material. Los días en verde tienen al menos un
-                ejemplar libre; los días en rojo están completamente reservados o prestados.
-              </p>
-              <CalendarioDisponibilidad materialId={materialIdSeleccionado} />
-            </Tarjeta>
-          )}
+          </Tarjeta>
 
           {/* Excepciones académicas pendientes de revisión */}
           {(modo === 'todas' || modo === 'solicitudes') && <section id="solicitudes-pendientes" aria-labelledby="subtitulo-excepciones" className="scroll-mt-6 space-y-3">
@@ -985,6 +1005,8 @@ export default function ColaReservas({ modo = 'todas' }) {
             />
           </section>}
         </div>
+      )}
+        </>
       )}
     </section>
   )

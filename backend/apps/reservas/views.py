@@ -8,6 +8,7 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.compartido.busqueda import expresion_texto_normalizado, normalizar_termino
 from apps.compartido.pagination import PaginacionEstandar
 from apps.inventario.models import Material
 from apps.reservas.permissions import (
@@ -182,7 +183,13 @@ class MisReservasView(APIView):
         nombre = request.query_params.get("nombre", "").strip()
         filtro = request.query_params.get("filtro", "").strip()
         if nombre:
-            reservas = reservas.filter(material__nombre__icontains=nombre)
+            reservas = reservas.annotate(
+                material_nombre_normalizado=expresion_texto_normalizado("material__nombre"),
+            )
+            for termino in nombre.split():
+                reservas = reservas.filter(
+                    material_nombre_normalizado__contains=normalizar_termino(termino)
+                )
         if filtro == "activas":
             reservas = reservas.filter(estado__in=ESTADOS_ACTIVOS)
         elif filtro == "en_espera":
@@ -228,11 +235,17 @@ class HistorialReservasView(APIView):
         if dni:
             reservas = reservas.filter(usuario__dni__icontains=dni)
         nombre = datos.get("nombre", "").strip()
-        for termino in nombre.split():
-            reservas = reservas.filter(
-                Q(usuario__nombre__icontains=termino)
-                | Q(usuario__apellido__icontains=termino)
+        if nombre:
+            reservas = reservas.annotate(
+                usuario_nombre_normalizado=expresion_texto_normalizado("usuario__nombre"),
+                usuario_apellido_normalizado=expresion_texto_normalizado("usuario__apellido"),
             )
+            for termino in nombre.split():
+                termino_norm = normalizar_termino(termino)
+                reservas = reservas.filter(
+                    Q(usuario_nombre_normalizado__contains=termino_norm)
+                    | Q(usuario_apellido_normalizado__contains=termino_norm)
+                )
         material = datos.get("material", "").strip()
         if material:
             termino_material = _normalizar_busqueda_material(material)
@@ -286,11 +299,17 @@ class ColaMaterialView(APIView):
         nombre = request.query_params.get("nombre", "").strip()
         if dni:
             queryset = queryset.filter(usuario__dni__icontains=dni)
-        for termino in nombre.split():
-            queryset = queryset.filter(
-                Q(usuario__nombre__icontains=termino)
-                | Q(usuario__apellido__icontains=termino)
+        if nombre:
+            queryset = queryset.annotate(
+                usuario_nombre_normalizado=expresion_texto_normalizado("usuario__nombre"),
+                usuario_apellido_normalizado=expresion_texto_normalizado("usuario__apellido"),
             )
+            for termino in nombre.split():
+                termino_norm = normalizar_termino(termino)
+                queryset = queryset.filter(
+                    Q(usuario_nombre_normalizado__contains=termino_norm)
+                    | Q(usuario_apellido_normalizado__contains=termino_norm)
+                )
         return queryset
 
     @staticmethod

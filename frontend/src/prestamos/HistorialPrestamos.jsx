@@ -264,11 +264,12 @@ export default function HistorialPrestamos() {
                 setPrestamoSeleccionado(null)
                 navegacionPendiente.current = ''
                 setDniEntrada(valor)
-                if (dniFiltro) {
-                  setDniFiltro('')
+                const dniCompleto = valor.length === 8 ? valor : ''
+                if (dniCompleto !== dniFiltro) {
+                  setDniFiltro(dniCompleto)
                   setNombreEntrada('')
                   setNombreFiltro('')
-                  sincronizarUrl({ dni: '', nombre: '' })
+                  sincronizarUrl({ dni: dniCompleto, nombre: '' })
                 }
                 setPagina(1)
               }}
@@ -335,7 +336,7 @@ export default function HistorialPrestamos() {
             </p>
           )}
 
-          {results.length === 0 ? (
+          {results.length === 0 && !prestamoSeleccionado ? (
             <div className="mt-6">
               <EstadoVacio
                 titulo={dniFiltro || nombreFiltro || fechaDesde || fechaHasta

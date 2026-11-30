@@ -185,21 +185,6 @@ function ReportesDanos() {
               }}
               onSeleccionar={(prestatario) => seleccionarPrestatario(prestatario, 'dni')}
             />
-            {filtros.dni && (
-              <Boton
-                variante="secundario"
-                tipo="button"
-                tamanio="pequeno"
-                className="w-fit"
-                onClick={() => {
-                  setNombreEntrada('')
-                  setDniEntrada('')
-                  cambiarFiltro('dni', '')
-                }}
-              >
-                Limpiar filtros
-              </Boton>
-            )}
           </div>
           <Campo
             etiqueta="Tipo de daño"
@@ -221,12 +206,13 @@ function ReportesDanos() {
             min={filtros.fechaDesde || undefined}
             onCambio={(evento) => cambiarFiltro('fechaHasta', evento.target.value)}
           />
-          {(filtros.dano !== 'todos' || filtros.fechaDesde || filtros.fechaHasta || filtros.dni) && (
+        </div>
+        {(hayFiltros || dniEntrada || nombreEntrada) && (
+          <div className="flex justify-end">
             <Boton
-              variante="fantasma"
+              variante="secundario"
               tipo="button"
               tamanio="pequeno"
-              className="w-fit xl:col-span-5"
               onClick={() => {
                 setFiltros(FILTROS_INICIALES)
                 setNombreEntrada('')
@@ -236,8 +222,8 @@ function ReportesDanos() {
             >
               Limpiar filtros
             </Boton>
-          )}
-        </div>
+          </div>
+        )}
       </Tarjeta>
 
       {consulta.error ? (

@@ -8,6 +8,7 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.compartido.busqueda import expresion_texto_normalizado, normalizar_termino
 from apps.compartido.pagination import PaginacionEstandar
 from apps.prestamos.constants import ESTADOS_PRESTAMO
 from apps.prestamos.consultar_serializers import (
@@ -128,7 +129,13 @@ class MisPrestamosView(APIView):
         nombre = request.query_params.get("nombre", "").strip()
         estado = request.query_params.get("estado", "").strip()
         if nombre:
-            prestamos = prestamos.filter(material__nombre__icontains=nombre)
+            prestamos = prestamos.annotate(
+                material_nombre_normalizado=expresion_texto_normalizado("material__nombre"),
+            )
+            for termino in nombre.split():
+                prestamos = prestamos.filter(
+                    material_nombre_normalizado__contains=normalizar_termino(termino)
+                )
         if estado and estado != "todos":
             estados_validos = {valor for valor, _ in ESTADOS_PRESTAMO}
             if estado in estados_validos:

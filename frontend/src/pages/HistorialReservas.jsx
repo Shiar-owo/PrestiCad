@@ -52,8 +52,8 @@ export default function HistorialReservas() {
     if (dni.trim()) params.set('dni', dni.trim())
     if (nombre.trim()) params.set('nombre', nombre.trim())
     if (material.trim()) params.set('material', material.trim())
-    if (fechaDesde) params.set('fecha_desde', fechaDesde)
-    if (fechaHasta) params.set('fecha_hasta', fechaHasta)
+    if (fechaDesde) params.set('recojo_desde', fechaDesde)
+    if (fechaHasta) params.set('recojo_hasta', fechaHasta)
     api.get(`/reservas/historial/?${params.toString()}`)
       .then((datos) => {
         if (!Array.isArray(datos?.results) || !Number.isInteger(datos?.count)) throw new Error('Respuesta inválida')
@@ -82,7 +82,7 @@ export default function HistorialReservas() {
 
       <Tarjeta className="space-y-4 p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borde pb-3">
-          <div><h3 className="text-base font-bold text-texto">Filtrar historial</h3><p className="mt-0.5 text-xs text-texto-suave">Busca por estado, prestatario, material y fecha de solicitud.</p></div>
+          <div><h3 className="text-base font-bold text-texto">Filtrar historial</h3><p className="mt-0.5 text-xs text-texto-suave">Busca por estado, prestatario, material y rango de recojo programado.</p></div>
           <span className="rounded-full bg-superficie-alta px-3 py-1 text-xs font-semibold text-texto-suave">{total} reservas</span>
         </div>
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -100,10 +100,10 @@ export default function HistorialReservas() {
           <label className="text-xs font-semibold text-texto">Material
             <div className="relative"><Search aria-hidden="true" className="absolute left-3 top-3 size-4 text-texto-suave" /><input value={material} onChange={(e) => cambiarFiltro(setMaterial, e.target.value)} className={`${campoClase()} pl-9`} placeholder="Nombre o código" /></div>
           </label>
-          <label className="text-xs font-semibold text-texto">Solicitada desde
+          <label className="text-xs font-semibold text-texto">Recojo desde
             <input type="date" value={fechaDesde} onChange={(e) => cambiarFiltro(setFechaDesde, e.target.value)} className={campoClase()} />
           </label>
-          <label className="text-xs font-semibold text-texto">Solicitada hasta
+          <label className="text-xs font-semibold text-texto">Recojo hasta
             <input type="date" value={fechaHasta} onChange={(e) => cambiarFiltro(setFechaHasta, e.target.value)} className={campoClase()} />
           </label>
         </div>

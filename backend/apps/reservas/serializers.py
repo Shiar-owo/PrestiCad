@@ -162,15 +162,15 @@ class FiltroHistorialReservasSerializer(serializers.Serializer):
     dni = serializers.CharField(required=False, allow_blank=True, max_length=20)
     nombre = serializers.CharField(required=False, allow_blank=True, max_length=150)
     material = serializers.CharField(required=False, allow_blank=True, max_length=150)
-    fecha_desde = serializers.DateField(required=False)
-    fecha_hasta = serializers.DateField(required=False)
+    recojo_desde = serializers.DateField(required=False)
+    recojo_hasta = serializers.DateField(required=False)
 
     def validate(self, attrs):
-        desde = attrs.get("fecha_desde")
-        hasta = attrs.get("fecha_hasta")
+        desde = attrs.get("recojo_desde")
+        hasta = attrs.get("recojo_hasta")
         if desde and hasta and desde > hasta:
             raise serializers.ValidationError(
-                {"fecha_desde": "La fecha inicial no puede ser posterior a la final."}
+                {"recojo_desde": "La fecha inicial no puede ser posterior a la final."}
             )
         return attrs
 

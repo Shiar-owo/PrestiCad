@@ -242,10 +242,10 @@ class HistorialReservasView(APIView):
                 or termino_material in _normalizar_busqueda_material(codigo_material)
             ]
             reservas = reservas.filter(material_id__in=material_ids)
-        if datos.get("fecha_desde"):
-            reservas = reservas.filter(fecha_solicitud__date__gte=datos["fecha_desde"])
-        if datos.get("fecha_hasta"):
-            reservas = reservas.filter(fecha_solicitud__date__lte=datos["fecha_hasta"])
+        if datos.get("recojo_desde"):
+            reservas = reservas.filter(fecha_inicio__date__gte=datos["recojo_desde"])
+        if datos.get("recojo_hasta"):
+            reservas = reservas.filter(fecha_inicio__date__lte=datos["recojo_hasta"])
 
         paginador = PaginacionEstandar()
         pagina = paginador.paginate_queryset(reservas, request, view=self)

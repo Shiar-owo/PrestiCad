@@ -6,9 +6,11 @@ skinparam {
   defaultFontSize 11
   defaultFontName "Segoe UI"
   classAttributeIconSize 0
-  linetype ortho
+  linetype polyline
   roundcorner 8
-  padding 5
+  padding 6
+  nodesep 65
+  ranksep 65
 }
 
 skinparam class<<Aggregate Root>> {
@@ -32,6 +34,12 @@ skinparam class<<Value Object>> {
   FontStyle italic
 }
 
+skinparam class<<Enumeration>> {
+  BackgroundColor #F3E5F5
+  BorderColor #7B1FA2
+  FontColor #4A148C
+}
+
 skinparam class<<Domain Service>> {
   BackgroundColor #E8F5E9
   BorderColor #2E7D32
@@ -48,12 +56,12 @@ skinparam note {
 
 skinparam arrow {
   Color #455A64
-  FontSize 9
-  FontColor #546E7A
+  FontSize 10
+  FontColor #37474F
 }
 
 ' ============================================================
-' AGREGADOS, ENTIDADES, OBJETOS DE VALOR Y SERVICIO
+' AGREGADOS, ENTIDADES, VALUE OBJECTS, ENUMS Y SERVICIO
 ' ============================================================
 
 class Material <<Aggregate Root>> {
@@ -66,14 +74,14 @@ class Material <<Aggregate Root>> {
   __ Clasificación y Precio __
   -tipo : TipoMaterial
   -estado : EstadoMaterial
-  precio : Decimal (obligatorio)
+  {field} precio : Decimal (obligatorio)
   es_alto_valor : Boolean
   tiempo_maximo_prestamo : Integer [60..21600 min]
   __ Configuración Embebida __
   -fichaTecnica : FichaTecnica
   -atributosRep : AtributosReputacion
   __ Inventario __
-  stock : Integer (≥ 1)
+  {field} stock : Integer (≥ 1)
   +total_instancias : Integer (derivado)
   +resumen_estados : Dict (derivado)
   __ Metadata __
@@ -86,15 +94,15 @@ class Material <<Aggregate Root>> {
 
 class InstanciaMaterial <<Entity>> {
   --
-  __ Entidad Interna (1:N CASCADE) __
+  __ Entidad Interna (1:N) __
   id : UUID
   material_id : UUID
   codigo_ejemplar : String {unique, inmutable}
-  numero_serie : String (opcional)
+  {field} numero_serie : String (opcional)
   __ Estado y Detalle Propio __
   -estado : EstadoInstancia
-  color : String (opcional)
-  foto : Image (≤ 4 MB, opcional)
+  {field} color : String (opcional)
+  {field} foto : Image (≤ 4 MB, opcional)
   observaciones : Text
   ubicacion : String
   __ Metadata __
@@ -106,25 +114,21 @@ class InstanciaMaterial <<Entity>> {
   +registrarDevolucion(estadoFinal, obs) : void
 }
 
-class EstadoInstancia <<Value Object>> {
+enum EstadoInstancia <<Enumeration>> {
   DISPONIBLE
   RESERVADO
   PRESTADO
   EN_MANTENIMIENTO
-  DE_BAJA
-  --
-  +esDisponible() : Boolean
-  +esOperativa() : Boolean
 }
 
-class EstadoMaterial <<Value Object>> {
+enum EstadoMaterial <<Enumeration>> {
   DISPONIBLE
   EN_MANTENIMIENTO
   RESERVADO
   PRESTADO
 }
 
-class TipoMaterial <<Value Object>> {
+enum TipoMaterial <<Enumeration>> {
   EQUIPO
   LIBRO
   OBJETO
@@ -135,14 +139,14 @@ class FichaTecnica <<Value Object>> {
   modelo : String
   numero_serie : String
   color : String
-  foto : Image (≤ 4 MB)
+  {field} foto : Image (≤ 4 MB)
 }
 
 class AtributosReputacion <<Value Object>> {
   __ Parámetros (0..350 pts) __
   tier_minimo_requerido : Tier
   bonificacion_tiempo : Integer
-  deduccion_tardanza : Integer (por día)
+  {field} deduccion_tardanza : Integer (por día)
   deduccion_dano_parcial : Integer
   deduccion_dano_total : Integer
   __ Costos (S/) __
@@ -151,7 +155,7 @@ class AtributosReputacion <<Value Object>> {
 }
 
 class RangoPrecioReputacion <<Value Object>> {
-  __ 5 Rangos sugeridos (PRTCAD-233) __
+  __ 5 Rangos sugeridos por precio (S/) __
   ECONOMICO [0..50] → 10 / 5 / 15 / 30
   MEDIO [50.01..200] → 15 / 10 / 30 / 60
   ALTO [200.01..500] → 20 / 15 / 45 / 90
@@ -184,47 +188,46 @@ PoliticaClasificacionPrecio ..> AtributosReputacion : sugiere valores >
 ' ============================================================
 
 note top of Material
-  <b>Patrón Item Descriptor / Item Instance (HU04, HU05 · `apps/inventario`)</b>
-  ═══════════════════════════════════════════════════════════════════════
-  • <b>Material</b> describe el catálogo; <b>InstanciaMaterial</b> es cada copia física
-    con su propio ciclo de vida (`codigo_ejemplar` único e inmutable).
-  • 3 modos de alta: <b>único</b>, <b>lote</b> y <b>detalle</b> (máx. 50 ejemplares).
-  • `observaciones` reemplaza los antiguos campos de condición física.
-  • <b>RN01:</b> disponible si tiene al menos 1 instancia en `DISPONIBLE`.
-  • Al liberar una instancia a `DISPONIBLE` dispara evento `on_commit`
-    (`InstanciaLiberada`) para autopromoción en BC Reservas.
+  <b>Patrón Catálogo / Ejemplar Físico (HU04, HU05)</b>
+  ====
+  • <b>Material</b> describe la ficha general; <b>InstanciaMaterial</b>
+    es cada unidad física (código de ejemplar único e inmutable).
+  • 3 modos de registro: <b>único</b>, <b>lote</b> y <b>detalle</b> (máx. 50).
+  • <b>RN01:</b> disponible mientras exista al menos 1 ejemplar
+    en estado Disponible.
+  • Al volver un ejemplar a Disponible, Inventario notifica a
+    Reservas para evaluar promociones de la cola de espera.
 end note
 
 note right of PoliticaClasificacionPrecio
-  <b>Clasificación por Precio (RN05 / PRTCAD-185 / PRTCAD-233)</b>
-  ═════════════════════════════════════════════════════════════
-  • `precio <= S/ 100` → sugiere Tier <b>Restringido</b>
-  • `S/ 100.01 .. S/ 400` → sugiere Tier <b>Estándar</b>
-  • `precio > S/ 400` (`UMBRAL_PRECIO_ALTO_VALOR`):
-    → `es_alto_valor = true` (exige Garantía PDF)
-    → fija `tier_minimo_requerido = Avanzado`
-    → vincula `costo_reposicion` al precio por defecto.
+  <b>Clasificación Automática por Precio (RN05 / RN06)</b>
+  ====
+  • Precio ≤ S/ 100 → sugiere Tier <b>Restringido</b>.
+  • Precio entre S/ 100.01 y S/ 400 → sugiere Tier <b>Estándar</b>.
+  • Precio > S/ 400 (Alto Valor):
+    → marca es_alto_valor = true (exige Garantía en PDF)
+    → fija Tier mínimo <b>Avanzado</b>
+    → vincula costo_reposicion al precio por defecto.
   • Elegir un Tier distinto al sugerido solicita confirmación.
-  • Los 5 rangos de precio sugieren puntos `[0..350]` (editables).
+  • Los 5 rangos de precio sugieren puntos [0..350] editables.
 end note
 
-note bottom of Material
-  <b>Tiempo Máximo de Préstamo (`PRTCAD-183`)</b>
-  ═══════════════════════════════════════════════
-  • En `Material`: configurable de <b>1 h (60 min)</b>
-    a <b>15 días (21600 min)</b>; default <b>3 días (4320 min)</b>.
-  • Al entregar/reservar, el plazo pactado se acota a
-    <b>14 d 23 h 30 m (21570 min)</b> para que con la
-    tolerancia de 30 min nunca supere 15 días.
+note left of Material
+  <b>Tiempo Máximo de Préstamo</b>
+  ====
+  • Configurable en cada Material de <b>1 hora (60 min)</b>
+    hasta <b>15 días (21600 min)</b>; por defecto <b>3 días</b>.
+  • El plazo pactado en entrega/reserva se acota a
+    <b>14 d 23 h 30 m</b> para incluir 30 min de gracia.
 end note
 
 note right of EstadoInstancia
   <b>Control Individual de Ejemplares</b>
-  ═══════════════════════════════════════
-  • No se puede editar a `DISPONIBLE`/`EN_MANTENIMIENTO`
-    si la instancia está `PRESTADO` o `RESERVADO` (409).
-  • Eliminación exige doble confirmación y bloquea si
-    existen préstamos o reservas asociadas.
+  ====
+  • Solo permite editar a Disponible o En Mantenimiento
+    si el ejemplar no está Prestado ni Reservado.
+  • La eliminación exige doble confirmación y se bloquea
+    si existen préstamos o reservas asociadas.
 end note
 
 @enduml

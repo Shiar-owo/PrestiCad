@@ -6,9 +6,11 @@ skinparam {
   defaultFontSize 11
   defaultFontName "Segoe UI"
   classAttributeIconSize 0
-  linetype ortho
+  linetype polyline
   roundcorner 8
-  padding 5
+  padding 6
+  nodesep 65
+  ranksep 65
 }
 
 skinparam class<<Aggregate Root>> {
@@ -32,6 +34,12 @@ skinparam class<<Value Object>> {
   FontStyle italic
 }
 
+skinparam class<<Enumeration>> {
+  BackgroundColor #F3E5F5
+  BorderColor #7B1FA2
+  FontColor #4A148C
+}
+
 skinparam class<<Domain Service>> {
   BackgroundColor #FFF3E0
   BorderColor #E65100
@@ -48,22 +56,22 @@ skinparam note {
 
 skinparam arrow {
   Color #455A64
-  FontSize 9
-  FontColor #546E7A
+  FontSize 10
+  FontColor #37474F
 }
 
 ' ============================================================
-' AGREGADOS, OBJETOS DE VALOR Y SERVICIO DE DOMINIO
+' AGREGADOS, VALUE OBJECTS, ENUMERACIONES Y SERVICIO DE DOMINIO
 ' ============================================================
 
 class Reserva <<Aggregate Root>> {
   --
   __ Identidad y Referencias por ID __
   id : UUID
-  usuario_id : Integer (ref. Usuario)
-  material_id : UUID (ref. Material)
-  instancia_id : UUID (ref. InstanciaMaterial, nullable)
-  prestamo_id : Integer (ref. Prestamo 1:1, nullable)
+  {field} usuario_id : Integer (ref. Usuario)
+  {field} material_id : UUID (ref. Material)
+  {field} instancia_id : UUID (ref. InstanciaMaterial, nullable)
+  {field} prestamo_id : Integer (ref. Prestamo 1:1, nullable)
   __ Rango y Horario __
   -rango : RangoHorarioReserva
   justificacion : Text
@@ -76,9 +84,9 @@ class Reserva <<Aggregate Root>> {
   aviso_cancelacion_pendiente : Boolean
   __ Vigencias y Trazabilidad __
   fecha_solicitud : DateTime
-  fecha_limite_espera : DateTime (+72 h)
+  {field} fecha_limite_espera : DateTime (+72 h)
   fecha_confirmacion : DateTime
-  fecha_limite_recojo : DateTime (inicio + 30 min)
+  {field} fecha_limite_recojo : DateTime (inicio + 30 min)
   fecha_recojo : DateTime
   created_at / updated_at : DateTime
   --
@@ -98,12 +106,12 @@ class DiaNoLaborable <<Aggregate Root>> {
   __ Identidad __
   id : Integer
   fecha : Date {unique}
-  motivo : String(200)
-  creado_por_id : Integer (ref. Usuario admin)
+  {field} motivo : String(200)
+  {field} creado_por_id : Integer (ref. Usuario admin)
   created_at : DateTime
 }
 
-class EstadoReserva <<Value Object>> {
+enum EstadoReserva <<Enumeration>> {
   EN_ESPERA
   RESERVADA
   EXPIRADA
@@ -111,14 +119,11 @@ class EstadoReserva <<Value Object>> {
   CANCELADA
   CANCELADA_POR_VENCIMIENTO
   CONVERTIDA_EN_PRESTAMO
-  --
-  +estaActiva() : Boolean
-  +consumeInventario() : Boolean
 }
 
 class RangoHorarioReserva <<Value Object>> {
-  fecha_inicio : DateTime (L–V, 08:00–17:30)
-  fecha_fin : DateTime (L–V, 08:00–17:30)
+  {field} fecha_inicio : DateTime (L–V, 08:00–17:30)
+  {field} fecha_fin : DateTime (L–V, 08:00–17:30)
   __ Reglas __
   duracion_minima = 60 min
   duracion_maxima_pactada = 21570 min
@@ -153,55 +158,52 @@ ServicioGestionReservas ..> DiaNoLaborable : registra / consulta >
 ' ============================================================
 
 note top of Reserva
-  <b>Disponibilidad por Calendario y Límites (HU06–HU08 · `apps/reservas`)</b>
-  ═══════════════════════════════════════════════════════════════════════
-  • Reserva normal exige ejemplar libre en `[fecha_inicio, fecha_fin]`
-    (margen `30 min` frente a préstamos y otras reservas); si no hay
-    ejemplar libre en ese rango responde `409` para elegir otro horario.
+  <b>Disponibilidad por Calendario y Límites (HU06–HU08)</b>
+  ====
+  • Una reserva normal exige al menos 1 ejemplar libre en el rango
+    solicitado (con margen de 30 min frente a préstamos y otras
+    reservas); si no hay cupo en esa franja, debe elegirse otro horario.
   • <b>Límite de reservas activas por Tier:</b> Restringido <b>2</b>,
     Estándar <b>3</b>, Avanzado <b>5</b>.
   • Bloqueada si el prestatario tiene préstamos vencidos.
-  • Conversión a préstamo permitida solo el día de `fecha_inicio`,
-    conservando DNI, material, ejemplar y garantía fija.
+  • La conversión a préstamo se permite solo el día de inicio pactado,
+    conservando prestatario, material, ejemplar y garantía fija.
 end note
 
 note right of ServicioGestionReservas
-  <b>RN04 / RN08 / RN11 — Vigencia, Concurrencia y Cron</b>
-  ═══════════════════════════════════════════════════════
-  • <b>Reserva confirmada (`RESERVADA`):</b> tolerancia de
-    <b>30 min</b> desde `fecha_inicio`. Sin recojo pasa a
-    `CANCELADA_POR_VENCIMIENTO`, libera instancia y
-    aplica <b>-20 pts</b> (`sancion_reserva_vencida`).
-  • <b>Solicitud en espera (`EN_ESPERA`):</b> vigencia de
-    <b>72 h</b>; al vencer pasa a `EXPIRADA` sin sanción.
-  • <b>Orden de cola (sin prioridad manual):</b>
-    1) `fecha_solicitud` (FIFO) → 2) `Tier` → 3) `id`.
-  • Cron `procesar_reservas` cada <b>5 min</b> y
-    autopromoción atómica disparada `on_commit` cuando
-    Inventario libera un ejemplar.
+  <b>RN04 / RN08 / RN11 — Vigencia, Cola y Procesamiento</b>
+  ====
+  • <b>Reserva confirmada:</b> tolerancia de <b>30 min</b> desde
+    la hora de inicio. Si no se recoge, se cancela por vencimiento,
+    libera el ejemplar y aplica <b>-20 pts</b> de sanción.
+  • <b>Solicitud en espera:</b> vigencia máxima de <b>72 h</b>;
+    al vencer pasa a Expirada sin sanción.
+  • <b>Orden de cola:</b> primero por orden de llegada (FIFO)
+    y desempate por Tier de reputación.
+  • Proceso automático cada <b>5 min</b> para vencimientos y
+    promoción automática cuando un ejemplar vuelve a Disponible.
 end note
 
 note bottom of DiaNoLaborable
-  <b>Días No Laborables y Cancelación Automática (PRTCAD-256)</b>
-  ══════════════════════════════════════════════════════════════
-  • Solo <b>Administrador</b> registra o rehabilita fechas
-    (sábados y domingos bloqueados por defecto).
-  • `ServicioGestionReservas` cancela automáticamente <b>TODAS
-    las reservas activas</b> (`RESERVADA` y `EN_ESPERA`) cuyo
-    recojo o devolución caiga en esa fecha <b>sin penalización</b>,
-    libera sus ejemplares y activa `aviso_cancelacion_pendiente`
-    para notificar al prestatario en `Inicio` y `Mis reservas`.
+  <b>Días No Laborables y Cancelación Automática</b>
+  ====
+  • Solo el <b>Administrador</b> puede inhabilitar o rehabilitar
+    fechas (sábados y domingos están bloqueados por defecto).
+  • Al registrar un día no laborable, se cancelan automáticamente
+    <b>todas las reservas activas</b> cuyo inicio o fin caiga en
+    esa fecha <b>sin penalización</b>, se liberan sus ejemplares
+    y se muestra un aviso al prestatario en Inicio y Mis Reservas.
 end note
 
 note left of EstadoReserva
   <b>Excepción Académica en Reservas (HU13)</b>
-  ═══════════════════════════════════════════
-  • Aplica a Tier <b>Restringido</b> o <b>Estándar</b>
-    para material de Tier superior.
+  ====
+  • Permite a Tier <b>Restringido</b> o <b>Estándar</b>
+    solicitar un material de Tier superior.
   • Adjunta PDF de DNI + Compromiso (≤ 4 MB).
-  • Nace en `EN_ESPERA` (72 h) y requiere
-    aprobación manual del Gestor/Admin.
-  • Al convertirse a préstamo reutiliza PDFs.
+  • Nace en Espera (máx. 72 h) y requiere
+    aprobación manual del Gestor o Admin.
+  • Al convertirse en préstamo reutiliza PDFs.
 end note
 
 @enduml

@@ -1,5 +1,5 @@
 @startuml
-title Mapa de Contexto - Subdominios, Bounded Contexts y Relaciones\n<b>Modelo de Dominio DDD — PrestiCad (Versión Final)</b>
+title Mapa de Contexto - Subdominios, Bounded Contexts y Relaciones\n<b>Modelo de Dominio DDD — PrestiCad</b>
 
 skinparam {
   shadowing false
@@ -8,129 +8,162 @@ skinparam {
   linetype polyline
   roundcorner 10
   padding 12
+  nodesep 50
+  ranksep 55
 }
 
-skinparam rectangle<<subdomain>> {
+skinparam rectangle<<Subdomain Acceso>> {
   FontSize 13
   FontStyle bold
   BorderThickness 3
   RoundCorner 15
-}
-
-skinparam rectangle<<Bounded Context>> {
-  FontSize 12
-  FontStyle bold
-  BorderThickness 2
-  RoundCorner 10
-}
-
-skinparam rectangle<<Subdomain Acceso>> {
   BackgroundColor #E8EAF6
   BorderColor #3F51B5
   FontColor #1A237E
 }
 
 skinparam rectangle<<Subdomain Reputación>> {
+  FontSize 13
+  FontStyle bold
+  BorderThickness 3
+  RoundCorner 15
   BackgroundColor #FCE4EC
   BorderColor #C62828
   FontColor #B71C1C
 }
 
 skinparam rectangle<<Subdomain Préstamos>> {
+  FontSize 13
+  FontStyle bold
+  BorderThickness 3
+  RoundCorner 15
   BackgroundColor #FFF3E0
   BorderColor #E65100
   FontColor #BF360C
 }
 
 skinparam rectangle<<Subdomain Bienes>> {
+  FontSize 13
+  FontStyle bold
+  BorderThickness 3
+  RoundCorner 15
   BackgroundColor #E8F5E9
   BorderColor #2E7D32
   FontColor #1B5E20
 }
 
 skinparam rectangle<<Bounded Context Generic>> {
+  FontSize 11
+  BorderThickness 2
+  RoundCorner 10
   BackgroundColor #FFFFFF
   BorderColor #90A4AE
   FontColor #37474F
 }
 
 skinparam rectangle<<Bounded Context Core>> {
+  FontSize 11
+  BorderThickness 2
+  RoundCorner 10
   BackgroundColor #FFF9C4
   BorderColor #F9A825
-  FontColor #F57F17
+  FontColor #5D4037
 }
 
 skinparam rectangle<<Bounded Context Supporting>> {
+  FontSize 11
+  BorderThickness 2
+  RoundCorner 10
   BackgroundColor #FFFFFF
   BorderColor #66BB6A
-  FontColor #2E7D32
+  FontColor #1B5E20
+}
+
+skinparam note {
+  BackgroundColor #FFFDE7
+  BorderColor #FBC02D
+  FontColor #3E2723
+  FontSize 10
+}
+
+skinparam legend {
+  BackgroundColor #FAFAFA
+  BorderColor #BDBDBD
+  FontSize 10
 }
 
 ' ============================================================
 ' SUBDOMINIOS Y BOUNDED CONTEXTS
 ' ============================================================
 
-rectangle "  <b>SUBDOMINIO: Identidad y Acceso</b>\n<color:#546E7A><i>Generic — Problema resuelto</i></color>  " <<Subdomain Acceso>> as SD1 {
-  rectangle "  <b>Usuarios</b>\n──────\n<color:#546E7A>Usuario, Rol, Credencial\nLogin, bloqueo, perfil E.164\n<i>(apps/usuarios)</i></color>  " <<Bounded Context Generic>> as BC1
+rectangle "<b>SUBDOMINIO: Identidad y Acceso</b>\n<i>Generic — Problema resuelto</i>" <<Subdomain Acceso>> as SD1 {
+  rectangle "<b>Usuarios</b>\n──────\nUsuario, Rol, Credencial\nRegistro, login y bloqueo\nPerfil y teléfono E.164" <<Bounded Context Generic>> as BC1
 }
 
-rectangle "  <b>SUBDOMINIO: Reputación y Confianza</b>\n<color:#546E7A><i>Core — Diferenciador del sistema</i></color>  " <<Subdomain Reputación>> as SD2 {
-  rectangle "  <b>Reputación</b>\n──────\n<color:#546E7A>Puntaje [-350..350], Tiers\nTope semanal (30/60/80)\nTransaccionReputacion\n<i>(apps/usuarios)</i></color>  " <<Bounded Context Core>> as BC2
+rectangle "<b>SUBDOMINIO: Reputación y Confianza</b>\n<i>Core — Diferenciador del sistema</i>" <<Subdomain Reputación>> as SD2 {
+  rectangle "<b>Reputación</b>\n──────\nPuntaje [-350..350] y Tiers\nTope semanal (30 / 60 / 80)\nHistorial auditable de puntos" <<Bounded Context Core>> as BC2
 }
 
-rectangle "  <b>SUBDOMINIO: Ciclo de Préstamo</b>\n<color:#546E7A><i>Core — Negocio principal</i></color>  " <<Subdomain Préstamos>> as SD3 {
-  rectangle "  <b>Reservas</b>\n──────\n<color:#546E7A>Reserva, DiaNoLaborable\nCalendario L-V, 30 min recojo\nExcepciones y avisos in-app\n<i>(apps/reservas)</i></color>  " <<Bounded Context Core>> as BC3
-  rectangle "  <b>Préstamos</b>\n──────\n<color:#546E7A>Prestamo, Devolucion, Fotos\nSnapshots, gracia 30 min\nJustificación tardanza, PDF\n<i>(apps/prestamos)</i></color>  " <<Bounded Context Core>> as BC4
-  rectangle "  <b>Garantías</b>\n──────\n<color:#546E7A>Garantia (PDFs privados)\nDNI + Compromiso (≤ 4 MB)\nReutilizable Reserva→Préstamo\n<i>(apps/prestamos)</i></color>  " <<Bounded Context Core>> as BC5
+rectangle "<b>SUBDOMINIO: Ciclo de Préstamo</b>\n<i>Core — Negocio principal</i>" <<Subdomain Préstamos>> as SD3 {
+  rectangle "<b>Reservas</b>\n──────\nReserva y Día No Laborable\nCalendario L-V, 30 min recojo\nExcepciones y avisos al usuario" <<Bounded Context Core>> as BC3
+  rectangle "<b>Préstamos</b>\n──────\nPréstamo, Devolución, Fotos\nCopia histórica, gracia 30 min\nJustificación de tardanza y PDF" <<Bounded Context Core>> as BC4
+  rectangle "<b>Garantías</b>\n──────\nGarantía documental (PDF)\nDNI + Compromiso (≤ 4 MB)\nReutilizable Reserva → Préstamo" <<Bounded Context Core>> as BC5
 }
 
-rectangle "  <b>SUBDOMINIO: Bienes y Conservación</b>\n<color:#546E7A><i>Supporting — Soporte al Core</i></color>  " <<Subdomain Bienes>> as SD4 {
-  rectangle "  <b>Inventario</b>\n──────\n<color:#546E7A>Material + InstanciaMaterial\nPrecio → Alto valor (>S/ 400)\n5 rangos puntos, disponibilidad\n<i>(apps/inventario)</i></color>  " <<Bounded Context Supporting>> as BC6
+rectangle "<b>SUBDOMINIO: Bienes y Conservación</b>\n<i>Supporting — Soporte al Core</i>" <<Subdomain Bienes>> as SD4 {
+  rectangle "<b>Inventario</b>\n──────\nMaterial y Ejemplares físicos\nAlto valor (> S/ 400)\n5 rangos sugeridos de puntos" <<Bounded Context Supporting>> as BC6
 }
 
 ' ============================================================
 ' RELACIONES ENTRE BOUNDED CONTEXTS
-' Convención uniforme: Downstream ──► Upstream (grafo acíclico)
+' Convención uniforme: Downstream ──► Upstream (sin ciclos)
 ' ============================================================
 
-' --- Dependencias hacia Identidad (Conformist) ---
-BC3 --> BC1 : <color:#3F51B5>① consulta identidad/rol</color>
-BC4 --> BC1 : <color:#3F51B5>② consulta identidad/rol</color>
-BC2 --> BC1 : <color:#3F51B5>③ vincula perfil 1:1</color>
+BC3 --> BC1 : ① consulta identidad y rol
+BC4 --> BC1 : ② consulta identidad y rol
+BC2 --> BC1 : ③ vincula perfil 1:1
 
-' --- Dependencias hacia Inventario (Customer/Supplier) ---
-BC3 --> BC6 : <color:#2E7D32>④ consulta disponibilidad / reserva ejemplar</color>
-BC4 --> BC6 : <color:#2E7D32>⑤ presta / devuelve ejemplar</color>
+BC3 --> BC6 : ④ consulta calendario y reserva ejemplar
+BC4 --> BC6 : ⑤ entrega y devuelve ejemplar
 
-' --- Dependencias hacia Reputación (Open Host Service) ---
-BC3 --> BC2 : <color:#C62828>⑥ consulta Tier / penaliza vencimiento (-20)</color>
-BC4 --> BC2 : <color:#C62828>⑦ reporta devolución y balance</color>
+BC3 --> BC2 : ⑥ verifica Tier y sanciona inasistencia (-20)
+BC4 --> BC2 : ⑦ reporta devolución y balance de puntos
 
-' --- Dependencias dentro del Ciclo de Préstamo ---
-BC3 --> BC5 : <color:#E65100>⑧ adjunta garantía (excepción)</color>
-BC4 --> BC5 : <color:#E65100>⑨ exige / reutiliza garantía</color>
-BC3 --> BC4 : <color:#E65100>⑩ convierte en préstamo / verifica morosidad</color>
+BC3 --> BC5 : ⑧ adjunta garantía (excepción)
+BC4 --> BC5 : ⑨ exige o reutiliza garantía
+BC3 --> BC4 : ⑩ convierte en préstamo y valida morosidad
 
 ' ============================================================
-' NOTAS DE INTEGRACIÓN Y FLUJO PRINCIPAL
+' FLUJO PRINCIPAL (LENGUAJE UBICUO)
 ' ============================================================
 
 note as F1
-  <b>Flujo principal y eventos de integración:</b>
-  ═══════════════════════════════════════════════════════
-  1. <color:#3F51B5>Usuario</color> consulta <color:#2E7D32>Catálogo</color> y calendario hábil
-  2. <color:#E65100>Reservas</color> valida <color:#C62828>Tier</color>, cupo (2/3/5), sin morosidad
-     (contrato lectura a Préstamos) y disponibilidad en <color:#2E7D32>Inventario</color>
-     • Excepción: adjunta <color:#E65100>Garantía</color> y entra en `EN_ESPERA` (72 h)
-     • `DiaNoLaborable`: cancela activas sin sanción + aviso in-app
-  3. <color:#E65100>Préstamos</color> entrega (directo o convirtiendo <color:#E65100>Reserva</color>)
-     • Valida máx. 1 ejemplar/material y <color:#E65100>Garantía</color> (>S/ 400 o excepción)
-     • Guarda snapshots inmutables, fotos y actualiza <color:#2E7D32>Inventario</color>
-  4. Devolución evalúa checklist, gracia 30 min y justificación de tardanza:
-     • Genera PDF ante daño (RN10) → ejemplar a mantenimiento
-     • Reporta a <color:#C62828>Reputación</color> → registra `TransaccionReputacion`
-     • Evento `on_commit` (`InstanciaLiberada`): <color:#2E7D32>Inventario</color> notifica
-       a <color:#E65100>Reservas</color> para autopromoción FIFO + Tier
+  <b>Flujo principal del sistema</b>
+  ====
+  1. El <b>Usuario</b> busca un <b>Material</b> en el catálogo y revisa
+     su disponibilidad por fechas en el calendario.
+  2. El prestatario solicita una <b>Reserva</b> en horario hábil (L-V):
+     • Se valida su <b>Tier</b>, su límite activo (2 / 3 / 5), que no
+       tenga préstamos vencidos y que exista un ejemplar libre.
+     • Si solicita excepción académica, adjunta su <b>Garantía</b>
+       en PDF y queda en espera de aprobación (máximo 72 h).
+     • Si el administrador declara un <b>Día No Laborable</b>, las
+       reservas de esa fecha se cancelan sin sanción y se
+       muestra un aviso al prestatario en la plataforma.
+  3. El Gestor o Admin registra la entrega del <b>Préstamo</b>
+     (directo o convirtiendo una reserva confirmada):
+     • Valida máximo 1 ejemplar del mismo material por usuario
+       y exige/reutiliza <b>Garantía</b> (> S/ 400 o excepción).
+     • Registra fotos del checklist inicial, guarda una copia
+       histórica del material y marca el ejemplar como prestado.
+  4. Al devolver el material se inspecciona el checklist final:
+     • Aplica tiempo de gracia (30 min) o exoneración si el
+       gestor registra una justificación válida de retraso.
+     • Si hay daño, genera reporte PDF (RN10) y envía el
+       ejemplar a mantenimiento; si queda libre, <b>Inventario</b>
+       avisa a <b>Reservas</b> para evaluar la cola de espera.
+     • <b>Reputación</b> calcula el balance neto (con tope semanal)
+       y registra el movimiento en el historial de puntos.
 end note
 
 F1 .. SD3
@@ -141,18 +174,16 @@ F1 .. SD3
 
 legend bottom
   |= # |= Relación (Downstream → Upstream) |= Patrón DDD |= Descripción |
-  | <color:#3F51B5>①②③</color> | Reservas / Préstamos / Reputación → Usuarios | Conformist | Consumen identidad, DNI, estado activo y Rol sin transformar |
-  | <color:#2E7D32>④⑤</color> | Reservas / Préstamos → Inventario | Customer/Supplier | Solicitan disponibilidad y transicionan ejemplares con locks atómicos |
-  | <color:#C62828>⑥⑦</color> | Reservas / Préstamos → Reputación | Open Host Service | Consultan Tier/cupos y reportan hechos objetivos (devolución / vencimiento) |
-  | <color:#E65100>⑧⑨</color> | Reservas / Préstamos → Garantías | Customer/Supplier | Registran o reutilizan los 2 PDFs privados (≤ 4 MB) para alto valor / excepción |
-  | <color:#E65100>⑩</color> | Reservas → Préstamos | Customer/Supplier | Reserva confirmada se convierte en préstamo (`prestamo_id`) y valida morosidad/ocupación (Préstamos consulta `DiaNoLaborable`) |
-  ─────────────────────────────
-  <b>Mapeo a arquitectura modular Django (4 apps físicas):</b> `apps/usuarios` (BC1 + BC2) · `apps/inventario` (BC6) · `apps/reservas` (BC3) · `apps/prestamos` (BC4 + BC5)
+  | ①②③ | Reservas / Préstamos / Reputación → Usuarios | Conformist | Consumen identidad, DNI, estado activo y rol del usuario |
+  | ④⑤ | Reservas / Préstamos → Inventario | Customer/Supplier | Consultan disponibilidad y actualizan el estado de ejemplares |
+  | ⑥⑦ | Reservas / Préstamos → Reputación | Open Host Service | Consultan Tier/cupos y reportan devoluciones o inasistencias |
+  | ⑧⑨ | Reservas / Préstamos → Garantías | Customer/Supplier | Registran o reutilizan PDFs privados de DNI y compromiso |
+  | ⑩ | Reservas → Préstamos | Customer/Supplier | Convierte reservas confirmadas en préstamos y verifica morosidad |
   ─────────────────────────────
   |= Tipo |= Significado |
-  | <back:#FFF9C4><color:#F57F17><b>Core</b></back> | Dominio diferenciador del negocio |
-  | <back:#FFFFFF><color:#90A4AE><i>Generic</i></back> | Problema resuelto, sin lógica diferenciadora |
-  | <back:#FFFFFF><color:#66BB6A><b>Supporting</b></back> | Soporte al dominio core |
+  | <back:#FFF9C4><color:#F57F17><b>Core</b></color></back> | Dominio diferenciador del negocio |
+  | <back:#FFFFFF><color:#607D8B><i>Generic</i></color></back> | Problema resuelto, sin lógica diferenciadora |
+  | <back:#FFFFFF><color:#2E7D32><b>Supporting</b></color></back> | Soporte al dominio core |
 endlegend
 
 @enduml

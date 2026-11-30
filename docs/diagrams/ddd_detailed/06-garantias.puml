@@ -6,9 +6,11 @@ skinparam {
   defaultFontSize 11
   defaultFontName "Segoe UI"
   classAttributeIconSize 0
-  linetype ortho
+  linetype polyline
   roundcorner 8
-  padding 5
+  padding 6
+  nodesep 65
+  ranksep 65
 }
 
 skinparam class<<Aggregate Root>> {
@@ -26,6 +28,12 @@ skinparam class<<Value Object>> {
   FontStyle italic
 }
 
+skinparam class<<Enumeration>> {
+  BackgroundColor #F3E5F5
+  BorderColor #7B1FA2
+  FontColor #4A148C
+}
+
 skinparam note {
   BackgroundColor #FBE9E7
   BorderColor #BF360C
@@ -35,20 +43,20 @@ skinparam note {
 
 skinparam arrow {
   Color #455A64
-  FontSize 9
-  FontColor #546E7A
+  FontSize 10
+  FontColor #37474F
 }
 
 ' ============================================================
-' AGREGADO Y OBJETOS DE VALOR
+' AGREGADO, VALUE OBJECTS Y ENUMERACIONES
 ' ============================================================
 
 class Garantia <<Aggregate Root>> {
   --
-  __ Identidad y Referencias por ID (CheckConstraint) __
+  __ Identidad y Referencias por ID __
   id : Integer
-  prestamo_id : Integer {1:1 PROTECT, nullable}
-  reserva_id : UUID {1:1 PROTECT, nullable}
+  prestamo_id : Integer {1:1, nullable}
+  reserva_id : UUID {1:1, nullable}
   __ Clasificación __
   -tipo : TipoGarantia
   -estado : EstadoGarantia
@@ -63,24 +71,22 @@ class Garantia <<Aggregate Root>> {
   +estaCompleta() : Boolean
 }
 
-class TipoGarantia <<Value Object>> {
+enum TipoGarantia <<Enumeration>> {
   DOCUMENTO_Y_COMPROMISO
 }
 
-class EstadoGarantia <<Value Object>> {
+enum EstadoGarantia <<Enumeration>> {
   PENDIENTE
   REGISTRADA
-  --
-  +estaCompleta() : Boolean
 }
 
 class DocumentosGarantia <<Value Object>> {
   documento_identidad : PDF privado
   compromiso_responsabilidad : PDF privado
   __ Validaciones __
-  formato = PDF (%PDF-)
+  formato = PDF válido
   tamano_max_solicitud = 4 MB
-  almacenamiento = Privado (local / Cloudinary)
+  almacenamiento = Privado protegido
 }
 
 ' ============================================================
@@ -96,36 +102,37 @@ Garantia "1" *-- "1" DocumentosGarantia
 ' ============================================================
 
 note top of Garantia
-  <b>RN05 — Registro y Reutilización de Garantías (HU09, HU13 · `apps/prestamos`)</b>
-  ═════════════════════════════════════════════════════════════════════════════
+  <b>RN05 — Registro y Reutilización de Garantías (HU09, HU13)</b>
+  ====
   • Obligatoria en dos casos:
-    1) Materiales de <b>Alto Valor</b> (`precio > S/ 400`, `UMBRAL_PRECIO_ALTO_VALOR = 400`).
-    2) <b>Excepción Académica</b> (Tier Restringido o Estándar sobre material de Tier superior).
-  • Invariante en BD (`garantia_prestamo_o_reserva_chk`):
-    debe referenciar por ID a un `Prestamo`, a una `Reserva`, o a ambos.
-  • En reservas excepcionales los 2 PDFs se cargan al solicitar y se
-    <b>reutilizan automáticamente</b> al convertir la reserva en préstamo.
-  • Persiste en `apps/prestamos` (`prestamos_garantia`, `storage.py`).
+    1) Materiales de <b>Alto Valor</b> (precio mayor a S/ 400).
+    2) <b>Excepción Académica</b> (Tier Restringido o Estándar
+       sobre un material de Tier superior).
+  • Regla de integridad: toda garantía pertenece a un Préstamo,
+    a una Reserva, o a ambos cuando la reserva se convierte.
+  • En reservas excepcionales los 2 PDFs se adjuntan al solicitar
+    y se <b>reutilizan automáticamente</b> al registrar la entrega.
 end note
 
-note right of DocumentosGarantia
-  <b>Seguridad y Almacenamiento Privado (`storage.py`)</b>
-  ═══════════════════════════════════════════════════════
-  • PDFs guardados con nombre UUID fuera de `/media/`
-    público (`backend/privado/garantias/` en local y
-    `AlmacenamientoPrivadoGarantiasCloudinary` en prod).
-  • Descarga autorizada solo a Gestor, Administrador o
-    prestatario titular del préstamo/reserva.
+note left of DocumentosGarantia
+  <b>Seguridad y Almacenamiento Privado</b>
+  ====
+  • PDFs almacenados fuera de las rutas públicas,
+    con identificadores únicos no predecibles.
+  • Descarga autorizada solo para Gestor, Admin
+    o el prestatario titular del préstamo/reserva.
+  • Límite máximo total por solicitud: <b>4 MB</b>.
 end note
 
-note left of EstadoGarantia
+note bottom of EstadoGarantia
   <b>Ciclo de Vida y Edición Controlada</b>
-  ═══════════════════════════════════════════════════════
-  • Al registrar ambos PDFs nace en `REGISTRADA`.
-  • Mientras el préstamo siga <b>activo/vencido</b>, Gestor/Admin
-    puede reemplazar o eliminar 1 PDF (debe conservar al menos
-    uno; si queda solo uno pasa a `PENDIENTE`).
-  • En préstamos <b>devueltos</b> la garantía es solo lectura (409).
+  ====
+  • Al registrar ambos PDFs nace en Registrada.
+  • Mientras el préstamo siga <b>Activo o Vencido</b>,
+    Gestor/Admin puede reemplazar o retirar 1 PDF
+    (debe quedar al menos uno; si falta uno pasa
+    a Pendiente).
+  • En préstamos <b>Devueltos</b> es solo lectura.
 end note
 
 @enduml

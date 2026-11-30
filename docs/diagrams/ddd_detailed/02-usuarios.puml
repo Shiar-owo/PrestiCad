@@ -6,9 +6,11 @@ skinparam {
   defaultFontSize 11
   defaultFontName "Segoe UI"
   classAttributeIconSize 0
-  linetype ortho
+  linetype polyline
   roundcorner 8
-  padding 5
+  padding 6
+  nodesep 65
+  ranksep 65
 }
 
 skinparam class<<Aggregate Root>> {
@@ -32,6 +34,12 @@ skinparam class<<Value Object>> {
   FontStyle italic
 }
 
+skinparam class<<Enumeration>> {
+  BackgroundColor #F3E5F5
+  BorderColor #7B1FA2
+  FontColor #4A148C
+}
+
 skinparam note {
   BackgroundColor #E3F2FD
   BorderColor #1565C0
@@ -41,19 +49,19 @@ skinparam note {
 
 skinparam arrow {
   Color #455A64
-  FontSize 9
-  FontColor #546E7A
+  FontSize 10
+  FontColor #37474F
 }
 
 ' ============================================================
-' AGREGADOS, ENTIDADES Y OBJETOS DE VALOR
+' AGREGADOS, ENTIDADES, VALUE OBJECTS Y ENUMERACIONES
 ' ============================================================
 
 class Usuario <<Aggregate Root>> {
   --
   __ Identidad __
   id : Integer
-  dni : String(8) {unique}
+  {field} dni : String(8) {unique}
   nombre : String
   apellido : String
   email : Email {unique}
@@ -61,7 +69,7 @@ class Usuario <<Aggregate Root>> {
   -tipo : TipoUsuario
   -estado : EstadoUsuario
   -contacto : DatosContacto
-  rol_id : Integer (FK Rol)
+  {field} rol_id : Integer (FK Rol)
   __ Metadata __
   created_at : DateTime
   updated_at : DateTime
@@ -74,7 +82,7 @@ class Usuario <<Aggregate Root>> {
 
 class Rol <<Entity>> {
   --
-  __ Catálogo de Referencia (PROTECT) __
+  __ Catálogo de Referencia __
   id : Integer
   -nombre : NombreRol {unique}
   descripcion : String
@@ -82,11 +90,11 @@ class Rol <<Entity>> {
 
 class Credencial <<Entity>> {
   --
-  __ Entidad Interna (1:1 CASCADE) __
+  __ Entidad Interna (1:1) __
   id : Integer
   usuario_id : Integer {1:1}
   email : Email {unique}
-  password_hash : String (PBKDF2)
+  password_hash : String
   failed_attempts : Integer
   locked_until : DateTime
   --
@@ -96,32 +104,31 @@ class Credencial <<Entity>> {
   +reiniciarIntentos() : void
 }
 
-class NombreRol <<Value Object>> {
-  PRESTATARIO
-  GESTOR (Gestor de Almacén)
-  ADMINISTRADOR
-}
-
-class TipoUsuario <<Value Object>> {
-  ALUMNO
-  DOCENTE
-  ADMINISTRATIVO
-}
-
-class EstadoUsuario <<Value Object>> {
-  ACTIVO
-  INACTIVO
-  SUSPENDIDO
-}
-
 class DatosContacto <<Value Object>> {
-  telefono : String (E.164, obligatorio)
+  {field} telefono : String (E.164, obligatorio)
   telefono_secundario : String
   telefono_terciario : String
   email_secundario : Email
   facultad : String
   departamento_carrera : String
-  foto_perfil : Image (≤ 4 MB)
+  {field} foto_perfil : Image (≤ 4 MB)
+}
+
+enum NombreRol <<Enumeration>> {
+  PRESTATARIO
+  GESTOR
+  ADMINISTRADOR
+}
+
+enum TipoUsuario <<Enumeration>> {
+  ALUMNO
+  DOCENTE
+  ADMINISTRATIVO
+}
+
+enum EstadoUsuario <<Enumeration>> {
+  ACTIVO
+  INACTIVO
 }
 
 ' ============================================================
@@ -129,7 +136,7 @@ class DatosContacto <<Value Object>> {
 ' ============================================================
 
 Usuario "1" *-- "1" Credencial : posee >
-Usuario "0..*" --> "1" Rol : asigna rol >
+Usuario "0..*" --> "1" Rol : tiene un rol >
 Rol "1" *-- "1" NombreRol
 Usuario "1" *-- "1" TipoUsuario
 Usuario "1" *-- "1" EstadoUsuario
@@ -141,29 +148,30 @@ Usuario "1" *-- "1" DatosContacto
 
 note top of Usuario
   <b>Identidad y Acceso — BC Genérico (HU01, HU02, HU03)</b>
-  ═══════════════════════════════════════════════════════
-  • Registro público exige correo `@unsa.edu.pe`, DNI único
-    (8 dígitos) y teléfono obligatorio normalizado a E.164.
-  • Alta administrativa (Admin) permite crear cuentas con rol
-    elegible y dominio distinto previa confirmación.
-  • Un administrador NO puede cambiar su propio rol ni desactivarse.
-  • No se permite inactivar cuentas con préstamos activos.
-  ───────────────────────────────────────────────────────
-  <b>Frontera con BC Reputación (`apps/usuarios`):</b>
-  • Conceptualmente, puntaje, Tier, tope semanal y log de auditoría
-    pertenecen al BC <b>Reputación</b> (`EstadoReputacionUsuario`, 1:1).
-  • En PostgreSQL, `reputacion_puntaje` y `reputacion_tier` se
-    materializan en la tabla `usuarios_usuario` por rendimiento.
+  ====
+  • El registro público exige correo @unsa.edu.pe, DNI único
+    de 8 dígitos y teléfono obligatorio en formato E.164.
+  • El Administrador puede registrar cuentas con rol elegible
+    y correo no institucional previa confirmación.
+  • Cada usuario tiene exactamente <b>1 Rol</b> asignado; un
+    administrador no puede cambiar su propio rol ni inactivarse.
+  • No se permite eliminar cuentas con préstamos activos;
+    desactivar una cuenta impide nuevos accesos y préstamos,
+    pero permite cerrar devoluciones pendientes.
+  ----
+  <b>Separación con el BC Reputación:</b>
+  • Puntaje, Tier, tope semanal e historial pertenecen al
+    BC <b>Reputación</b> (relación 1:1 por usuario_id).
 end note
 
-note right of Credencial
+note bottom of Credencial
   <b>Política de Seguridad y Sesión</b>
-  ═══════════════════════════════════════
-  • Contraseñas hasheadas con Django PBKDF2.
+  ====
+  • Contraseñas protegidas con hash PBKDF2.
   • Bloqueo temporal de <b>15 minutos</b> tras
     <b>5 intentos fallidos</b> consecutivos.
-  • Sesión por cookies HTTP-only con expiración
-    por inactividad de <b>30 minutos</b>.
+  • Sesión por cookies HTTP-only con cierre
+    automático por inactividad (<b>30 min</b>).
 end note
 
 @enduml

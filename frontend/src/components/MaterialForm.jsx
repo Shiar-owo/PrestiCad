@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { ArrowLeft, ArrowUpRight, FileText, Layers, Package, PackagePlus } from 'lucide-react'
 
 import { api, ErrorApi } from '../api/client'
 import {
@@ -770,30 +771,126 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
   }
 
   if (esEdicion && !alcanceEdicion) {
-    const cantidad = material.instancias?.length || material.stock
+    const cantidad = material.instancias?.length || material.stock || 0
+    const codigoMaterial = material.codigo_material || material.codigo_inventario || ''
+    const tieneDisponibles = material.unidades_disponibles !== undefined && material.unidades_disponibles !== null
+    const disponibles = Number(material.unidades_disponibles) || 0
+    const opcionesAlcance = [
+      {
+        id: 'general',
+        etiqueta: 'Datos generales',
+        descripcion: 'Modifica nombre, descripción, precio, tier, puntos de reputación, plazo máximo y ficha técnica.',
+        icono: FileText,
+        tonoIcono: 'bg-marca-600/15 text-marca-700 dark:bg-marca-500/15 dark:text-marca-300',
+      },
+      {
+        id: 'instancia',
+        etiqueta: 'Elegir un ejemplar',
+        descripcion: 'Edita de forma individual el estado, número de serie, color, ubicación, foto u observaciones.',
+        icono: Package,
+        tonoIcono: 'bg-acento-600/15 text-acento-700 dark:bg-acento-500/15 dark:text-acento-300',
+      },
+      {
+        id: 'todas',
+        etiqueta: 'Aplicar campos a todos',
+        descripcion: `Actualiza color, ubicación u observaciones en ${cantidad === 1 ? 'el ejemplar actual' : `los ${cantidad} ejemplares`} sin perder datos individuales.`,
+        icono: Layers,
+        tonoIcono: 'bg-acento-600/15 text-acento-700 dark:bg-acento-500/15 dark:text-acento-300',
+      },
+      {
+        id: 'agregar',
+        etiqueta: 'Añadir nueva existencia',
+        descripcion: 'Registra uno o más ejemplares físicos nuevos para ampliar el stock de este material.',
+        icono: PackagePlus,
+        tonoIcono: 'bg-marca-600/15 text-marca-700 dark:bg-marca-500/15 dark:text-marca-300',
+      },
+    ]
+
     return (
-      <section>
-        <header className="mb-5">
-          <h3 className="text-lg font-bold text-texto">Editar material: {material.nombre}</h3>
-          <p className="mt-1 text-sm text-texto-suave">Elige qué información quieres modificar. El material tiene {cantidad} ejemplar{cantidad === 1 ? '' : 'es'}.</p>
+      <section aria-labelledby="titulo-alcance-edicion-material" className="space-y-5">
+        <header className="rounded-2xl border border-borde bg-gradient-to-r from-superficie via-superficie to-acento-50 p-5 shadow-sm sm:p-6 dark:to-superficie-alta">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+            <div className="flex items-start gap-4">
+              {material.foto ? (
+                <img
+                  src={material.foto}
+                  alt={`Foto de ${material.nombre}`}
+                  className="size-14 shrink-0 rounded-xl border border-borde object-cover shadow-xs"
+                  width="56"
+                  height="56"
+                />
+              ) : (
+                <span className="flex size-14 shrink-0 items-center justify-center rounded-xl bg-marca-600/15 text-marca-700 dark:bg-marca-500/15 dark:text-marca-300">
+                  <Package aria-hidden="true" className="size-6" />
+                </span>
+              )}
+              <div className="min-w-0">
+                <p className="text-xs font-bold uppercase tracking-wider text-acento-700 dark:text-acento-300">
+                  Edición de material
+                </p>
+                <h3 id="titulo-alcance-edicion-material" className="mt-0.5 text-xl font-bold text-texto">
+                  Editar material: {material.nombre}
+                </h3>
+                <p className="mt-1 text-sm text-texto-suave">
+                  Elige qué información quieres modificar.
+                </p>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  {codigoMaterial && (
+                    <span className="inline-flex items-center rounded-md border border-borde bg-fondo px-2.5 py-0.5 font-mono text-xs font-semibold text-texto-suave">
+                      {codigoMaterial}
+                    </span>
+                  )}
+                  <span className="inline-flex items-center rounded-full bg-superficie-alta px-2.5 py-0.5 text-xs font-semibold text-texto">
+                    {cantidad} ejemplar{cantidad === 1 ? '' : 'es'}
+                  </span>
+                  {tieneDisponibles && (
+                    <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${disponibles > 0
+                      ? 'bg-marca-100 text-marca-800 dark:bg-marca-500/15 dark:text-marca-300'
+                      : 'bg-amber-100 text-amber-900 dark:bg-amber-500/15 dark:text-amber-300'
+                    }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`size-1.5 rounded-full ${disponibles > 0 ? 'bg-marca-600 dark:bg-marca-400' : 'bg-amber-600 dark:bg-amber-400'}`}
+                      />
+                      {disponibles} disponible{disponibles === 1 ? '' : 's'}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+            <div className="shrink-0">
+              <Boton tipo="button" variante="secundario" icono={ArrowLeft} onClick={onCancelar}>
+                Cancelar
+              </Boton>
+            </div>
+          </div>
         </header>
-        <Tarjeta className="grid gap-3 p-6 sm:grid-cols-2">
-          <Boton tipo="button" variante="secundario" onClick={() => setAlcanceEdicion('general')}>
-            Datos generales
-          </Boton>
-          <Boton tipo="button" variante="secundario" onClick={() => setAlcanceEdicion('instancia')}>
-            Elegir un ejemplar
-          </Boton>
-          <Boton tipo="button" variante="secundario" onClick={() => setAlcanceEdicion('todas')}>
-            Aplicar campos a todos
-          </Boton>
-          <Boton tipo="button" variante="secundario" onClick={() => setAlcanceEdicion('agregar')}>
-            Añadir nueva existencia
-          </Boton>
-          <Boton tipo="button" variante="fantasma" className="sm:col-span-2" onClick={onCancelar}>
-            Cancelar
-          </Boton>
-        </Tarjeta>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          {opcionesAlcance.map(({ id, etiqueta, descripcion, icono: Icono, tonoIcono }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setAlcanceEdicion(id)}
+              className="group flex min-h-32 w-full cursor-pointer items-start justify-between gap-4 rounded-2xl border border-borde bg-superficie p-5 text-left shadow-sm transition duration-200 hover:-translate-y-0.5 hover:border-acento-400 hover:bg-superficie-alta hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-acento-600"
+            >
+              <span className="flex items-start gap-3.5">
+                <span className={`flex size-11 shrink-0 items-center justify-center rounded-xl ${tonoIcono}`}>
+                  <Icono aria-hidden="true" className="size-5" />
+                </span>
+                <span className="block">
+                  <span className="block text-sm font-semibold text-texto">{etiqueta}</span>
+                  <span className="mt-1 block text-xs leading-relaxed text-texto-suave">{descripcion}</span>
+                </span>
+              </span>
+              <ArrowUpRight
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0 text-texto-suave transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-texto"
+              />
+            </button>
+          ))}
+        </div>
       </section>
     )
   }

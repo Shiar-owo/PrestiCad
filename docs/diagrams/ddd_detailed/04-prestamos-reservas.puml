@@ -1,14 +1,16 @@
 @startuml
-title Contexto: Préstamos\n<b>Modelo de Dominio DDD</b>
+title Contexto: Préstamos y Devoluciones\n<b>Modelo de Dominio DDD — PrestiCad</b>
 
 skinparam {
   shadowing false
   defaultFontSize 11
   defaultFontName "Segoe UI"
   classAttributeIconSize 0
-  linetype ortho
+  linetype polyline
   roundcorner 8
-  padding 5
+  padding 6
+  nodesep 65
+  ranksep 65
 }
 
 skinparam class<<Aggregate Root>> {
@@ -26,10 +28,23 @@ skinparam class<<Value Object>> {
   FontStyle italic
 }
 
+skinparam class<<Enumeration>> {
+  BackgroundColor #F3E5F5
+  BorderColor #7B1FA2
+  FontColor #4A148C
+}
+
 skinparam class<<Entity>> {
   BackgroundColor #E1F5FE
   BorderColor #0288D1
   FontColor #01579B
+}
+
+skinparam class<<Domain Service>> {
+  BackgroundColor #FFF3E0
+  BorderColor #E65100
+  FontColor #BF360C
+  FontStyle bold
 }
 
 skinparam note {
@@ -41,147 +56,171 @@ skinparam note {
 
 skinparam arrow {
   Color #455A64
-  FontSize 9
-  FontColor #546E7A
+  FontSize 10
+  FontColor #37474F
 }
 
 ' ============================================================
-' AGREGADOS Y OBJETOS DE VALOR
+' AGREGADO, ENTIDADES, VALUE OBJECTS, ENUMS Y SERVICIO
 ' ============================================================
 
 class Prestamo <<Aggregate Root>> {
   --
-  __ Identidad __
-  id : UUID
-  __ Fechas __
-  fechaEntrega : DateTime
-  fechaLimiteDevolucion : DateTime
-  tiempoPrestamoDias : Integer
-  __ Estado __
+  __ Identidad y Referencias por ID __
+  id : Integer
+  {field} usuario_id : Integer (ref. Usuario prestatario)
+  {field} registrado_por_id : Integer (ref. Usuario gestor/admin)
+  {field} material_id : UUID (ref. Material)
+  {field} instancia_id : UUID (ref. InstanciaMaterial)
+  __ Fechas y Duración __
+  {field} fecha_entrega : DateTime (reloj del servidor)
+  {field} fecha_limite : DateTime (día laborable)
+  tiempo_prestamo_minutos : Integer [60..21570]
+  tiempo_prestamo_dias : Integer [1..15]
+  __ Estado y Excepción __
   -estado : EstadoPrestamo
-  activo : Boolean
-  __ Observaciones __
-  observaciones : String
+  es_excepcion : Boolean
+  __ Trazabilidad Histórica __
+  checklist_inicial : List
+  -snapshots : SnapshotHistorico
+  created_at : DateTime
   --
-  +crear(usuario, material, dias, instancia) : Prestamo
-  +activar(garantia) : void
-  +devolver() : void
-  +vencer() : void
-  +solicitarProrroga(disp, tier) : Boolean
-  +calcularDiasRestantes() : Integer
+  +requiereGarantia() : Boolean
+  +garantiaCompleta() : Boolean
+  +esDevoluble() : Boolean
+  +estaVencido(ahora) : Boolean
 }
 
-class EstadoPrestamo <<Value Object>> {
-  RESERVADO
+class Devolucion <<Entity>> {
+  --
+  __ Entidad Interna (1:1) __
+  id : Integer
+  prestamo_id : Integer {1:1}
+  {field} realizado_por_id : Integer (ref. Usuario gestor/admin)
+  __ Inspección y Tardanza __
+  fecha_devolucion : DateTime
+  checklist_devolucion : List
+  {field} justificacion_tardanza : Text (≤ 500 chars)
+  tardanza_justificada : Boolean
+  __ Impacto y Evidencia __
+  -resultado : ResultadoDevolucion
+  {field} reporte : PDF privado (RN10, si hay daño)
+  created_at : DateTime
+}
+
+class FotoChecklist <<Entity>> {
+  --
+  __ Entidad Interna (1:N) __
+  id : Integer
+  prestamo_id : Integer
+  -fase : FaseChecklist
+  indice : SmallInt
+  elemento : String
+  {field} imagen : Image privada (≤ 4 MB)
+  created_at : DateTime
+  --
+  {unique: (prestamo_id, fase, indice)}
+}
+
+enum EstadoPrestamo <<Enumeration>> {
   ACTIVO
-  DEVUELTO
   VENCIDO
-  --
-  +transicionesPermitidas() : List
+  DEVUELTO
 }
 
-class Prorroga <<Entity>> {
-  id : UUID
-  fechaSolicitud : DateTime
-  diasExtension : Integer
-  aprobada : Boolean
-  motivo : String
-  --
-  +solicitar(prestamo, tier) : Boolean
-  +aprobar() : void
-  +rechazar(motivo) : void
+enum FaseChecklist <<Enumeration>> {
+  INICIAL
+  FINAL
 }
 
-class Checklist <<Aggregate Root>> {
-  --
-  __ Identidad __
-  id : UUID
-  prestamoId : UUID
-  __ Clasificacion __
-  -tipo : TipoChecklist
-  __ Inspeccion __
-  fechaInspeccion : DateTime
-  inspectorId : UUID
-  observaciones : String
-  fotosUrls : List
-  completo : Boolean
-  --
-  +crearInicial(prestamo, gestor) : Checklist
-  +crearDevolucion(prestamo, gestor) : Checklist
-  +compararCon(inicial) : ResultadoComparacion
-  +estaCompleto() : Boolean
+enum EstadoChecklistDevolucion <<Enumeration>> {
+  SIN_CAMBIOS
+  DANO_PARCIAL
+  DANO_TOTAL
 }
 
-class TipoChecklist <<Value Object>> {
-  ESTADO_INICIAL
-  ESTADO_DEVOLUCION
+class SnapshotHistorico <<Value Object>> {
+  material_snapshot : Dict
+  instancia_snapshot : Dict
 }
 
-class ResultadoComparacion <<Value Object>> {
-  tieneDanoNuevo : Boolean
-  defectosEncontrados : List
-  defectosPreexistentes : List
-  danoParcial : Boolean
-  danoTotal : Boolean
-  --
-  +hayDano() : Boolean
-  +generarSancion() : Sancion
+class ResultadoDevolucion <<Value Object>> {
+  a_tiempo : Boolean
+  {field} en_tiempo_gracia : Boolean (30 min)
+  dias_tardanza : Integer
+  bonificacion : Integer
+  tope_semanal_alcanzado : Boolean
+  deduccion_tardanza_base : Integer
+  deduccion_tardanza : Integer
+  tardanza_justificada : Boolean
+  -dano : EstadoChecklistDevolucion
+  {field} deduccion_dano : Integer (×2 si excepción)
+  {field} cobro_economico : Decimal (solo daño)
+  {field} puntos_delta : Integer (balance neto)
+  reputacion_antes / despues : Integer
+  tier_antes / despues : Tier
 }
 
-class Defecto <<Value Object>> {
-  descripcion : String
-  ubicacion : String
-  severidad : Enum
-  fotoUrl : String
+class ServicioCicloPrestamo <<Domain Service>> {
+  +registrarPrestamo(datos, garantia?, reservaId?) : Prestamo
+  +estimarDevolucion(prestamoId, checklist, tardanza?) : ResultadoDevolucion
+  +registrarDevolucion(prestamoId, checklist, fotos, tardanza?) : Devolucion
+  +validarLimiteYUnicidad(usuario, material) : void
 }
 
 ' ============================================================
 ' RELACIONES
 ' ============================================================
 
-Prestamo *-- EstadoPrestamo
-Prestamo "0..*" -- Prorroga
-Prestamo "1" --> "2" Checklist
-Checklist *-- TipoChecklist
-Checklist "1" *-- "1..*" Defecto
-Checklist "0..1" *-- ResultadoComparacion
+Prestamo "1" *-- "1" EstadoPrestamo
+Prestamo "1" *-- "1" SnapshotHistorico
+Prestamo "1" *-- "0..1" Devolucion : finaliza con >
+Prestamo "1" *-- "1..*" FotoChecklist : evidencia fotográfica >
+FotoChecklist "1" *-- "1" FaseChecklist
+Devolucion "1" *-- "1" ResultadoDevolucion
+ResultadoDevolucion "1" *-- "1" EstadoChecklistDevolucion
+ServicioCicloPrestamo ..> Prestamo : orquesta entrega / devolución >
 
 ' ============================================================
 ' REGLAS DE NEGOCIO
 ' ============================================================
 
 note top of Prestamo
-  <b>RF07 - Estados del Préstamo</b>
-  ═══════════════════════════════════════
-  RESERVADO → ACTIVO → DEVUELTO
-                  ↘ VENCIDO
-  ──────────────────────────────────────
-  <b>RN07 - Prórrogas</b>
-  Condicionadas a:
-  • Disponibilidad del bien
-  • Tier de reputación del usuario
-  Prioridad para Tier Avanzado
+  <b>Reglas de Entrega y Concurrencia (HU09)</b>
+  ====
+  • Estados: Activo → Devuelto, o Activo → Vencido → Devuelto
+    (Vencido se deriva al superar la fecha límite).
+  • Inicio = hora del servidor (entregas hábiles hasta las 18:00;
+    devolución pactada en día laborable de 08:00 a 17:30).
+  • Duración: mínimo <b>1 h (60 min)</b>, máximo <b>14 d 23 h 30 m</b>
+    sin superar el tiempo máximo configurado del material.
+  • <b>Límite por Tier:</b> Restringido <b>2</b>, Estándar <b>3</b>, Avanzado <b>5</b>.
+  • <b>Unicidad:</b> máximo <b>1 ejemplar del mismo material</b> por usuario.
+  • Bloqueado si el usuario mantiene préstamos vencidos.
+  • Guarda copia histórica inmutable del material y ejemplar.
 end note
 
-note bottom of Checklist
-  <b>RN09 - Checklist Digital</b>
-  ═══════════════════════════════════════
-  ● Obligatorio al entregar (CU03)
-  ● Obligatorio al devolver (CU04)
-  ● Sanciones solo por daños NUEVOS
-  ● Se contrasta vs. estado inicial
-  ──────────────────────────────────────
-  El checklist nace y muere en la
-  transacción del préstamo (CU03→CU04)
+note left of Devolucion
+  <b>Inspección, Gracia y Justificación de Tardanza (RN09 / RN10)</b>
+  ====
+  • El checklist final conserva las filas del inicial; reportar
+    daño exige foto y observación por cada fila afectada.
+  • <b>Tiempo de gracia (30 min):</b> 0 pts (sin sanción ni bono).
+  • <b>Justificación de retraso:</b> permite registrar el motivo y
+    exonerar la deducción por tardanza (0 pts, ej. cuando el
+    día límite fue declarado no laborable), sin otorgar bono.
+  • <b>Daño detectado (RN10):</b> genera reporte PDF automático,
+    aplica cobro si existe (×2 puntos en excepción, sin duplicar
+    cobro) y pasa el ejemplar a En Mantenimiento.
+  • <b>Balance neto:</b> visible en tarjetas y detalle del préstamo.
 end note
 
-note bottom of Prorroga
-  <b>RF12 - Solicitud de Prórroga</b>
-  ═══════════════════════════════════════
-  Evaluación automática de elegibilidad:
-  • Tier de reputación del usuario
-  • Disponibilidad del bien
-  • Prioridad para Tier Avanzado
+note bottom of FotoChecklist
+  <b>Evidencia Privada (RN09)</b>
+  ====
+  • Imágenes almacenadas en ruta privada,
+    accesibles solo a Gestor, Admin o titular.
+  • Límite total por solicitud: <b>4 MB</b>.
 end note
 
 @enduml

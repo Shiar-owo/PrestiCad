@@ -12,7 +12,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
 
-from apps.usuarios.models import Credencial, Rol, Usuario
+from apps.usuarios.models import Credencial, Rol, TransaccionReputacion, Usuario
 from apps.usuarios.middleware import (
     ExpiracionSesionInactividadMiddleware,
     SesionAutenticadaMiddleware,
@@ -20,9 +20,12 @@ from apps.usuarios.middleware import (
 from apps.usuarios.serializers import ActualizarPerfilSerializer, PerfilUsuarioSerializer
 from apps.usuarios.services import (
     UsuariosError,
-    autenticar_usuario,
     actualizar_perfil,
     actualizar_reputacion,
+    autenticar_usuario,
+    calcular_bonificacion_con_tope_semanal,
+    calcular_puntos_ganados_semana_actual,
+    obtener_inicio_semana_operativa,
     obtener_perfil,
     puntaje_reputacion_ajustado,
     registrar_usuario,
@@ -36,12 +39,12 @@ class ReputacionServiceTestCase(SimpleTestCase):
 
     def test_tier_por_puntaje_respeta_limites_de_cada_tier(self):
         casos = (
-            (-500, "restringido"),
+            (-350, "restringido"),
             (-51, "restringido"),
             (-50, "estandar"),
             (200, "estandar"),
             (201, "avanzado"),
-            (500, "avanzado"),
+            (350, "avanzado"),
         )
 
         for puntaje, tier_esperado in casos:
@@ -50,10 +53,10 @@ class ReputacionServiceTestCase(SimpleTestCase):
 
     def test_puntaje_reputacion_se_recorta_a_los_limites_inclusivos(self):
         casos = (
-            (-501, -500),
-            (-500, -500),
-            (500, 500),
-            (501, 500),
+            (-351, -350),
+            (-350, -350),
+            (350, 350),
+            (351, 350),
         )
 
         for puntaje, esperado in casos:
@@ -86,17 +89,165 @@ class ActualizarReputacionTestCase(TestCase):
         self.assertEqual(self.usuario.reputacion_puntaje, 205)
         self.assertEqual(self.usuario.reputacion_tier, "avanzado")
 
-    def test_delta_no_permite_superar_quinientos_y_recalcula_tier(self):
-        self.usuario.reputacion_puntaje = 490
+    def test_delta_no_permite_superar_trescientos_cincuenta_y_recalcula_tier(self):
+        self.usuario.reputacion_puntaje = 340
         self.usuario.reputacion_tier = "avanzado"
         self.usuario.save(update_fields=["reputacion_puntaje", "reputacion_tier"])
 
         puntaje = actualizar_reputacion(self.usuario, 25)
         self.usuario.refresh_from_db()
 
-        self.assertEqual(puntaje, 500)
-        self.assertEqual(self.usuario.reputacion_puntaje, 500)
+        self.assertEqual(puntaje, 350)
+        self.assertEqual(self.usuario.reputacion_puntaje, 350)
         self.assertEqual(self.usuario.reputacion_tier, "avanzado")
+
+
+class TopeSemanalReputacionTestCase(TestCase):
+    """Reglas de negocio del tope semanal de puntos ganados (lunes a viernes)."""
+
+    def setUp(self):
+        self.usuario_restringido = Usuario.objects.create(
+            nombre="Carlos",
+            apellido="Restringido",
+            email="carlos.rest@unsa.edu.pe",
+            dni="11112222",
+            tipo="alumno",
+            facultad="Ingeniería",
+            reputacion_puntaje=-100,
+            reputacion_tier="restringido",
+        )
+        self.usuario_estandar = Usuario.objects.create(
+            nombre="Elena",
+            apellido="Estandar",
+            email="elena.est@unsa.edu.pe",
+            dni="22223333",
+            tipo="alumno",
+            facultad="Ingeniería",
+            reputacion_puntaje=50,
+            reputacion_tier="estandar",
+        )
+        self.usuario_avanzado = Usuario.objects.create(
+            nombre="Marcos",
+            apellido="Avanzado",
+            email="marcos.av@unsa.edu.pe",
+            dni="33334444",
+            tipo="alumno",
+            facultad="Ingeniería",
+            reputacion_puntaje=300,
+            reputacion_tier="avanzado",
+        )
+
+    def test_inicio_semana_operativa_es_lunes_a_las_cero_horas(self):
+        # Miércoles 18 de Noviembre de 2026 a las 14:30
+        miercoles = timezone.make_aware(timezone.datetime(2026, 11, 18, 14, 30))
+        inicio = obtener_inicio_semana_operativa(miercoles)
+        inicio_local = timezone.localtime(inicio)
+        self.assertEqual(inicio_local.weekday(), 0)  # Lunes
+        self.assertEqual(inicio_local.day, 16)
+        self.assertEqual(inicio_local.hour, 0)
+        self.assertEqual(inicio_local.minute, 0)
+
+    def test_puntos_ganados_semana_solo_cuenta_positivos_desde_el_lunes(self):
+        ahora = timezone.now()
+        lunes_actual = obtener_inicio_semana_operativa(ahora)
+
+        # Transacción de la semana anterior (+20) -> no debe contar
+        TransaccionReputacion.objects.create(
+            usuario=self.usuario_estandar,
+            fecha=lunes_actual - timedelta(days=2),
+            tipo="bonificacion_devolucion",
+            puntos_delta=20,
+            puntos_solicitados=20,
+        )
+        # Transacción de esta semana (+15) -> debe contar
+        TransaccionReputacion.objects.create(
+            usuario=self.usuario_estandar,
+            fecha=lunes_actual + timedelta(hours=5),
+            tipo="bonificacion_devolucion",
+            puntos_delta=15,
+            puntos_solicitados=15,
+        )
+        # Deducción de esta semana (-10) -> no debe restar del acumulador de ganados
+        TransaccionReputacion.objects.create(
+            usuario=self.usuario_estandar,
+            fecha=lunes_actual + timedelta(hours=10),
+            tipo="sancion_tardanza",
+            puntos_delta=-10,
+            puntos_solicitados=-10,
+        )
+        # Otra bonificación de esta semana (+15) -> debe contar
+        TransaccionReputacion.objects.create(
+            usuario=self.usuario_estandar,
+            fecha=lunes_actual + timedelta(hours=20),
+            tipo="bonificacion_devolucion",
+            puntos_delta=15,
+            puntos_solicitados=15,
+        )
+
+        total_ganados = calcular_puntos_ganados_semana_actual(self.usuario_estandar, ahora=ahora)
+        self.assertEqual(total_ganados, 30)
+
+    def test_tope_restringido_maximo_treinta_con_soft_clamp(self):
+        # Tier Restringido tiene tope de 30 pts
+        # Primera devolución: bonificación de 20 pts -> se otorgan 20 completos
+        bonif1, tope1, _, _ = calcular_bonificacion_con_tope_semanal(self.usuario_restringido, 20)
+        self.assertEqual(bonif1, 20)
+        self.assertFalse(tope1)
+
+        # Registramos la transacción de 20 pts
+        actualizar_reputacion(self.usuario_restringido, 20, tipo="bonificacion_devolucion")
+
+        # Segunda devolución: bonificación de 20 pts -> solo deben otorgarse 10 pts (tope 30)
+        bonif2, tope2, _, _ = calcular_bonificacion_con_tope_semanal(self.usuario_restringido, 20)
+        self.assertEqual(bonif2, 10)
+        self.assertTrue(tope2)
+
+        # Registramos los 10 pts
+        actualizar_reputacion(
+            self.usuario_restringido,
+            10,
+            tipo="bonificacion_devolucion",
+            puntos_solicitados=20,
+            tope_aplicado=True,
+        )
+
+        # Tercera devolución: bonificación de 20 pts -> debe ser 0 (tope ya alcanzado)
+        bonif3, tope3, _, _ = calcular_bonificacion_con_tope_semanal(self.usuario_restringido, 20)
+        self.assertEqual(bonif3, 0)
+        self.assertTrue(tope3)
+
+    def test_tope_estandar_maximo_sesenta_y_avanzado_ochenta(self):
+        # Tier Estándar: tope 60
+        bonif, tope, _, tope_max = calcular_bonificacion_con_tope_semanal(self.usuario_estandar, 70)
+        self.assertEqual(bonif, 60)
+        self.assertTrue(tope)
+        self.assertEqual(tope_max, 60)
+
+        # Tier Avanzado: tope 80
+        bonif_av, tope_av, _, tope_max_av = calcular_bonificacion_con_tope_semanal(self.usuario_avanzado, 100)
+        self.assertEqual(bonif_av, 80)
+        self.assertTrue(tope_av)
+        self.assertEqual(tope_max_av, 80)
+
+    def test_actualizar_reputacion_persiste_transaccion_auditable(self):
+        self.assertEqual(self.usuario_estandar.transacciones_reputacion.count(), 0)
+
+        actualizar_reputacion(
+            self.usuario_estandar,
+            15,
+            tipo="bonificacion_devolucion",
+            puntos_solicitados=15,
+            prestamo_id=123,
+            descripcion="Devolución puntual",
+        )
+
+        self.assertEqual(self.usuario_estandar.transacciones_reputacion.count(), 1)
+        tx = self.usuario_estandar.transacciones_reputacion.first()
+        self.assertEqual(tx.tipo, "bonificacion_devolucion")
+        self.assertEqual(tx.puntos_delta, 15)
+        self.assertEqual(tx.prestamo_id, 123)
+        self.assertEqual(tx.descripcion, "Devolución puntual")
+
 
 
 class ModuloUsuariosTestCase(SimpleTestCase):
@@ -268,6 +419,7 @@ class ReputacionInicialTestCase(TestCase):
             apellido="López",
             email="maria.lopez@unsa.edu.pe",
             dni="87654321",
+            telefono="987654321",
             tipo="docente",
             facultad="Ingeniería de Producción y Servicios",
             password="ClaveSegura123",
@@ -467,6 +619,7 @@ class CambioRolUsuarioAPITestCase(APITestCase):
             apellido="Admin",
             email="ada.admin@unsa.edu.pe",
             dni="70000001",
+            telefono="987000001",
             tipo="administrativo",
             facultad="Administración",
             password="ClaveSegura123",
@@ -479,6 +632,7 @@ class CambioRolUsuarioAPITestCase(APITestCase):
             apellido="Usuario",
             email="luis.usuario@unsa.edu.pe",
             dni="70000002",
+            telefono="987000002",
             tipo="alumno",
             facultad="Ingeniería",
             password="ClaveSegura123",
@@ -528,6 +682,7 @@ class CambioEstadoUsuarioAPITestCase(APITestCase):
             apellido="Admin",
             email="ada.estado@unsa.edu.pe",
             dni="71000001",
+            telefono="987000003",
             tipo="administrativo",
             facultad="Administración",
             password="ClaveSegura123",
@@ -540,6 +695,7 @@ class CambioEstadoUsuarioAPITestCase(APITestCase):
             apellido="Paredes",
             email="mario.estado@unsa.edu.pe",
             dni="71000002",
+            telefono="987000004",
             tipo="alumno",
             facultad="Ingeniería",
             password="ClaveSegura123",
@@ -743,6 +899,11 @@ class PerfilUsuarioServiceTestCase(TestCase):
                 "reputacion_puntaje": 225,
                 "reputacion_tier": "avanzado",
                 "foto_perfil": None,
+                "reputacion_puntos_ganados_semana": 0,
+                "reputacion_tope_semanal": 80,
+                "prestamos_activos": 0,
+                "maximo_prestamos_activos": 5,
+                "tiene_prestamos_vencidos": False,
             },
         )
 
@@ -782,6 +943,9 @@ class PerfilUsuarioServiceTestCase(TestCase):
         self.assertEqual(serializer.data["reputacion_tier"], "avanzado")
         self.assertNotIn("id", serializer.data)
         self.assertNotIn("password", serializer.data)
+        self.assertIn("prestamos_activos", serializer.data)
+        self.assertIn("maximo_prestamos_activos", serializer.data)
+        self.assertIn("tiene_prestamos_vencidos", serializer.data)
 
     def test_serializer_de_actualizacion_acepta_contactos_validos(self):
         serializer = ActualizarPerfilSerializer(
@@ -1093,3 +1257,301 @@ class SesionAutenticadaMiddlewareTestCase(TestCase):
 
         self.assertIsNone(request.usuario_autenticado)
         self.assertNotIn(CLAVE_SESION_USUARIO_ID, request.session)
+
+
+class ListaUsuariosAdminResumenTestCase(APITestCase):
+    """Comprueba que GET /api/usuarios/ incluye cupos y morosidad anotados."""
+
+    def setUp(self):
+        Rol.objects.get_or_create(nombre="prestatario")
+        Rol.objects.get_or_create(nombre="administrador")
+        self.admin = registrar_usuario(
+            nombre="Admin",
+            apellido="Lista",
+            email="admin.lista@unsa.edu.pe",
+            dni="61000001",
+            telefono="987654301",
+            tipo="administrativo",
+            facultad="Ingeniería",
+            departamento_carrera="Sistemas",
+            password="ClaveSegura123",
+        )
+        self.admin.rol = Rol.objects.get(nombre="administrador")
+        self.admin.save(update_fields=["rol"])
+
+        self.prestatario_moroso = registrar_usuario(
+            nombre="Carlos",
+            apellido="Moroso",
+            email="carlos.moroso@unsa.edu.pe",
+            dni="61000002",
+            telefono="987654302",
+            tipo="alumno",
+            facultad="Ingeniería",
+            departamento_carrera="Sistemas",
+            password="ClaveSegura123",
+        )
+        self.prestatario_al_dia = registrar_usuario(
+            nombre="Elena",
+            apellido="Puntual",
+            email="elena.puntual@unsa.edu.pe",
+            dni="61000003",
+            telefono="987654303",
+            tipo="alumno",
+            facultad="Ingeniería",
+            departamento_carrera="Sistemas",
+            password="ClaveSegura123",
+        )
+
+    def test_lista_usuarios_expone_prestamos_activos_y_morosidad_por_rol(self):
+        from apps.inventario.services import registrar_material
+        from apps.prestamos.models import Prestamo
+
+        material = registrar_material(
+            precio="50.01",
+            nombre="Multímetro Lista",
+            codigo_material="USR-LISTA-01",
+            tipo="equipo",
+            stock=1,
+        )
+        Prestamo.objects.create(
+            usuario=self.prestatario_moroso,
+            material=material,
+            instancia=material.instancias.get(),
+            registrado_por=self.admin,
+            fecha_entrega=timezone.now() - timedelta(days=2),
+            fecha_limite=timezone.now() - timedelta(hours=3),
+            tiempo_prestamo_minutos=1440,
+            tiempo_prestamo_dias=1,
+            estado="activo",
+            checklist_inicial=[{"elemento": "Equipo", "observacion": ""}],
+        )
+
+        sesion = self.client.session
+        sesion[CLAVE_SESION_USUARIO_ID] = self.admin.id
+        sesion[CLAVE_SESION_ULTIMA_ACTIVIDAD] = timezone.now().isoformat()
+        sesion.save()
+
+        respuesta = self.client.get("/api/usuarios/")
+        self.assertEqual(respuesta.status_code, status.HTTP_200_OK)
+        por_dni = {item["dni"]: item for item in respuesta.json()["results"]}
+
+        self.assertEqual(por_dni["61000002"]["prestamos_activos"], 1)
+        self.assertEqual(por_dni["61000002"]["maximo_prestamos_activos"], 3)
+        self.assertTrue(por_dni["61000002"]["tiene_prestamos_vencidos"])
+
+        self.assertEqual(por_dni["61000003"]["prestamos_activos"], 0)
+        self.assertFalse(por_dni["61000003"]["tiene_prestamos_vencidos"])
+
+        self.assertIsNone(por_dni["61000001"]["prestamos_activos"])
+        self.assertIsNone(por_dni["61000001"]["tiene_prestamos_vencidos"])
+
+
+class ListaUsuariosAdminFiltrosTestCase(APITestCase):
+    """Comprueba los filtros por rol, reputación, tipo y búsqueda en GET /api/usuarios/."""
+
+    def setUp(self):
+        Rol.objects.get_or_create(nombre="prestatario")
+        Rol.objects.get_or_create(nombre="gestor")
+        Rol.objects.get_or_create(nombre="administrador")
+
+        self.admin = registrar_usuario(
+            nombre="Admin",
+            apellido="Filtros",
+            email="admin.filtros@unsa.edu.pe",
+            dni="62000001",
+            telefono="987654401",
+            tipo="administrativo",
+            facultad="Ingeniería",
+            departamento_carrera="Sistemas",
+            password="ClaveSegura123",
+        )
+        self.admin.rol = Rol.objects.get(nombre="administrador")
+        self.admin.save(update_fields=["rol"])
+
+        self.gestor = registrar_usuario(
+            nombre="Lucia",
+            apellido="Gestora",
+            email="lucia.gestora@unsa.edu.pe",
+            dni="62000002",
+            telefono="987654402",
+            tipo="administrativo",
+            facultad="Ingeniería",
+            departamento_carrera="Laboratorio",
+            password="ClaveSegura123",
+        )
+        self.gestor.rol = Rol.objects.get(nombre="gestor")
+        self.gestor.save(update_fields=["rol"])
+
+        self.alumno_avanzado = registrar_usuario(
+            nombre="Marco",
+            apellido="Avanzado",
+            email="marco.avanzado@unsa.edu.pe",
+            dni="62000003",
+            telefono="987654403",
+            tipo="alumno",
+            facultad="Ingeniería",
+            departamento_carrera="Sistemas",
+            password="ClaveSegura123",
+        )
+        self.alumno_avanzado.reputacion_tier = "avanzado"
+        self.alumno_avanzado.save(update_fields=["reputacion_tier"])
+
+        self.docente_restringido = registrar_usuario(
+            nombre="Sofia",
+            apellido="Docente",
+            email="sofia.docente@unsa.edu.pe",
+            dni="62000004",
+            telefono="987654404",
+            tipo="docente",
+            facultad="Ingeniería",
+            departamento_carrera="Electrónica",
+            password="ClaveSegura123",
+        )
+        self.docente_restringido.reputacion_tier = "restringido"
+        self.docente_restringido.save(update_fields=["reputacion_tier"])
+
+        self.alumno_estandar = registrar_usuario(
+            nombre="Diego",
+            apellido="Estandar",
+            email="diego.estandar@unsa.edu.pe",
+            dni="62000005",
+            telefono="987654405",
+            tipo="alumno",
+            facultad="Ingeniería",
+            departamento_carrera="Sistemas",
+            password="ClaveSegura123",
+        )
+
+        sesion = self.client.session
+        sesion[CLAVE_SESION_USUARIO_ID] = self.admin.id
+        sesion[CLAVE_SESION_ULTIMA_ACTIVIDAD] = timezone.now().isoformat()
+        sesion.save()
+
+    def test_filtra_por_rol(self):
+        respuesta = self.client.get("/api/usuarios/?rol=gestor")
+        self.assertEqual(respuesta.status_code, status.HTTP_200_OK)
+        dnis = [item["dni"] for item in respuesta.json()["results"]]
+        self.assertEqual(dnis, ["62000002"])
+
+    def test_filtra_por_reputacion_tier_solo_prestatarios(self):
+        respuesta = self.client.get("/api/usuarios/?reputacion_tier=estandar")
+        self.assertEqual(respuesta.status_code, status.HTTP_200_OK)
+        dnis = [item["dni"] for item in respuesta.json()["results"]]
+        # Admin y gestor tienen reputacion_tier='estandar' por defecto, pero no deben aparecer
+        self.assertEqual(dnis, ["62000005"])
+
+        respuesta_avanzado = self.client.get("/api/usuarios/?reputacion_tier=avanzado")
+        self.assertEqual(
+            [item["dni"] for item in respuesta_avanzado.json()["results"]],
+            ["62000003"],
+        )
+
+    def test_filtra_por_tipo(self):
+        respuesta = self.client.get("/api/usuarios/?tipo=docente")
+        self.assertEqual(respuesta.status_code, status.HTTP_200_OK)
+        dnis = [item["dni"] for item in respuesta.json()["results"]]
+        self.assertEqual(dnis, ["62000004"])
+
+    def test_combina_filtros_con_busqueda_q(self):
+        respuesta = self.client.get("/api/usuarios/?rol=prestatario&tipo=alumno&reputacion_tier=avanzado&q=marco")
+        self.assertEqual(respuesta.status_code, status.HTTP_200_OK)
+        dnis = [item["dni"] for item in respuesta.json()["results"]]
+        self.assertEqual(dnis, ["62000003"])
+
+
+class RegistroDominioTestCase(APITestCase):
+    """Restricción de dominio @unsa.edu.pe en registro público y excepción para admin."""
+
+    URL = "/api/usuarios/"
+
+    def setUp(self):
+        Rol.objects.get_or_create(nombre="prestatario")
+        self.admin = registrar_usuario(
+            nombre="Admin",
+            apellido="Principal",
+            email="admin.dom@unsa.edu.pe",
+            dni="63000001",
+            telefono="987000101",
+            tipo="administrativo",
+            facultad="Sistemas",
+            password="ClaveSegura123",
+        )
+        self.admin.rol = Rol.objects.get_or_create(nombre="administrador")[0]
+        self.admin.save(update_fields=["rol"])
+
+        self.gestor = registrar_usuario(
+            nombre="Gestor",
+            apellido="Almacen",
+            email="gestor.dom@unsa.edu.pe",
+            dni="63000002",
+            telefono="987000102",
+            tipo="administrativo",
+            facultad="Sistemas",
+            password="ClaveSegura123",
+        )
+        self.gestor.rol = Rol.objects.get_or_create(nombre="gestor")[0]
+        self.gestor.save(update_fields=["rol"])
+
+    def _iniciar_sesion(self, usuario):
+        sesion = self.client.session
+        sesion[CLAVE_SESION_USUARIO_ID] = usuario.id
+        sesion[CLAVE_SESION_ULTIMA_ACTIVIDAD] = timezone.now().isoformat()
+        sesion.save()
+
+    def _datos(self, email, dni="63000099"):
+        return {
+            "nombre": "Ana",
+            "apellido": "Torres",
+            "email": email,
+            "dni": dni,
+            "telefono": "987000199",
+            "tipo": "alumno",
+            "facultad": "FISI",
+            "password": "ClaveSegura123",
+        }
+
+    def test_registro_publico_dominio_valido_devuelve_201(self):
+        respuesta = self.client.post(self.URL, self._datos("ana.torres@unsa.edu.pe", "63000010"), format="json")
+        self.assertEqual(respuesta.status_code, status.HTTP_201_CREATED)
+
+    def test_registro_publico_dominio_invalido_devuelve_400(self):
+        respuesta = self.client.post(self.URL, self._datos("ana.torres@gmail.com", "63000011"), format="json")
+        self.assertEqual(respuesta.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("email", respuesta.json())
+
+    def test_gestor_no_puede_registrar_dominio_externo(self):
+        self._iniciar_sesion(self.gestor)
+        respuesta = self.client.post(self.URL, self._datos("gestor.creado@gmail.com", "63000012"), format="json")
+        self.assertEqual(respuesta.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("email", respuesta.json())
+
+    def test_admin_puede_registrar_dominio_externo(self):
+        self._iniciar_sesion(self.admin)
+        respuesta = self.client.post(self.URL, self._datos("externo@gmail.com", "63000013"), format="json")
+        self.assertEqual(respuesta.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(respuesta.json()["email"], "externo@gmail.com")
+
+    def test_admin_puede_elegir_rol_gestor_admin_o_prestatario(self):
+        self._iniciar_sesion(self.admin)
+        for indice, rol_esperado in enumerate(["gestor", "administrador", "prestatario"], start=1):
+            datos = self._datos(f"nuevo.{rol_esperado}@unsa.edu.pe", f"6300002{indice}")
+            datos["rol"] = rol_esperado
+            respuesta = self.client.post(self.URL, datos, format="json")
+            self.assertEqual(respuesta.status_code, status.HTTP_201_CREATED)
+            usuario_creado = Usuario.objects.select_related("rol").get(pk=respuesta.json()["id"])
+            self.assertEqual(usuario_creado.rol.nombre, rol_esperado)
+
+    def test_registro_publico_no_puede_asignar_rol(self):
+        datos = self._datos("escalamiento@unsa.edu.pe", "63000030")
+        datos["rol"] = "administrador"
+        respuesta = self.client.post(self.URL, datos, format="json")
+        self.assertEqual(respuesta.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("rol", respuesta.json())
+
+    def test_gestor_no_puede_asignar_rol_al_registrar(self):
+        self._iniciar_sesion(self.gestor)
+        datos = self._datos("gestor.rol@unsa.edu.pe", "63000031")
+        datos["rol"] = "administrador"
+        respuesta = self.client.post(self.URL, datos, format="json")
+        self.assertEqual(respuesta.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("rol", respuesta.json())

@@ -7,6 +7,27 @@ from apps.usuarios.constants import ESTADOS_USUARIO, ROLES, TIERS, TIPOS_USUARIO
 from apps.usuarios.models import Credencial, Rol, Usuario
 from apps.usuarios.validators import validar_foto_usuario, validar_y_normalizar_telefono
 
+
+class FotoPerfilUsuario(serializers.ImageField):
+    """Devuelve la foto como URL pública accesible para el navegador.
+
+    En desarrollo antepone `MEDIA_URL_PUBLICA` para evitar el host interno del
+    contenedor (`backend:8000`) generado por DRF cuando hay contexto de request.
+    """
+
+    def to_representation(self, value):
+        if not value:
+            return None
+
+        url = value.url
+        if url.startswith(("http://", "https://")):
+            return url
+
+        return f"{settings.MEDIA_URL_PUBLICA.rstrip('/')}/{url.lstrip('/')}"
+
+
+DOMINIO_INSTITUCIONAL = "unsa.edu.pe"
+
 DNI_VALIDATOR = RegexValidator(
     r"^\d{8}$",
     message="El DNI debe tener exactamente 8 dígitos numéricos.",
@@ -34,6 +55,14 @@ class UsuarioListaSerializer(serializers.ModelSerializer):
     """Datos de perfil para la lista administrativa de usuarios."""
 
     rol = serializers.SlugRelatedField(slug_field="nombre", read_only=True)
+    prestamos_activos = serializers.SerializerMethodField()
+    maximo_prestamos_activos = serializers.SerializerMethodField()
+    tiene_prestamos_vencidos = serializers.SerializerMethodField()
+    reservas_activas = serializers.SerializerMethodField()
+    maximo_reservas_activas = serializers.SerializerMethodField()
+    reputacion_puntos_ganados_semana = serializers.SerializerMethodField()
+    reputacion_tope_semanal = serializers.SerializerMethodField()
+    foto_perfil = FotoPerfilUsuario(read_only=True, allow_null=True)
 
     class Meta:
         model = Usuario
@@ -51,7 +80,74 @@ class UsuarioListaSerializer(serializers.ModelSerializer):
             "reputacion_tier",
             "rol",
             "estado",
+            "prestamos_activos",
+            "maximo_prestamos_activos",
+            "tiene_prestamos_vencidos",
+            "reservas_activas",
+            "maximo_reservas_activas",
+            "reputacion_puntos_ganados_semana",
+            "reputacion_tope_semanal",
+            "foto_perfil",
         )
+
+    @staticmethod
+    def _es_prestatario(obj):
+        return getattr(obj, "rol", None) and getattr(obj.rol, "nombre", None) == "prestatario"
+
+    def get_prestamos_activos(self, obj):
+        """Devuelve el número de préstamos activos solo para prestatarios."""
+        if self._es_prestatario(obj):
+            if hasattr(obj, "prestamos_activos_total"):
+                return obj.prestamos_activos_total
+            try:
+                from apps.prestamos.services import contar_prestamos_activos_usuario
+                return contar_prestamos_activos_usuario(obj.pk)
+            except ImportError:
+                return None
+        return None
+
+    def get_maximo_prestamos_activos(self, obj):
+        if not self._es_prestatario(obj):
+            return None
+        from apps.prestamos.constants import MAXIMO_PRESTAMOS_ACTIVOS_TIER
+        return MAXIMO_PRESTAMOS_ACTIVOS_TIER.get(obj.reputacion_tier, 3)
+
+    def get_tiene_prestamos_vencidos(self, obj):
+        if not self._es_prestatario(obj):
+            return None
+        if hasattr(obj, "tiene_prestamos_vencidos_flag"):
+            return bool(obj.tiene_prestamos_vencidos_flag)
+        from apps.prestamos.services import tiene_prestamos_vencidos
+        return tiene_prestamos_vencidos(obj.pk)
+
+    def get_reservas_activas(self, obj):
+        if not self._es_prestatario(obj):
+            return None
+        if hasattr(obj, "reservas_activas_total"):
+            return obj.reservas_activas_total
+        from apps.reservas.constants import ESTADOS_ACTIVOS
+        from apps.reservas.models import Reserva
+        return Reserva.objects.filter(usuario_id=obj.pk, estado__in=ESTADOS_ACTIVOS).count()
+
+    def get_maximo_reservas_activas(self, obj):
+        if not self._es_prestatario(obj):
+            return None
+        from apps.reservas.constants import MAXIMO_RESERVAS_ACTIVAS_TIER
+        return MAXIMO_RESERVAS_ACTIVAS_TIER.get(obj.reputacion_tier, 3)
+
+    def get_reputacion_puntos_ganados_semana(self, obj):
+        if not self._es_prestatario(obj):
+            return None
+        if hasattr(obj, "puntos_ganados_semana_total"):
+            return obj.puntos_ganados_semana_total
+        from apps.usuarios.services import calcular_puntos_ganados_semana_actual
+        return calcular_puntos_ganados_semana_actual(obj)
+
+    def get_reputacion_tope_semanal(self, obj):
+        if not self._es_prestatario(obj):
+            return None
+        from apps.usuarios.constants import MAXIMO_PUNTOS_SEMANALES_TIER
+        return MAXIMO_PUNTOS_SEMANALES_TIER.get(obj.reputacion_tier, 60)
 
 
 class CambioRolSerializer(serializers.ModelSerializer):
@@ -110,6 +206,12 @@ class UsuarioRegistroSerializer(RechazarCamposNoPermitidosMixin, serializers.Mod
         choices=TIPOS_USUARIO,
         error_messages={"invalid_choice": "Tipo de usuario inválido."},
     )
+    rol = serializers.ChoiceField(
+        choices=ROLES,
+        required=False,
+        default="prestatario",
+        error_messages={"invalid_choice": "Rol inválido."},
+    )
     password = serializers.CharField(
         write_only=True,
         min_length=8,
@@ -118,6 +220,31 @@ class UsuarioRegistroSerializer(RechazarCamposNoPermitidosMixin, serializers.Mod
             "required": "La contraseña es obligatoria.",
         },
     )
+
+    def _es_administrador(self):
+        request = self.context.get("request")
+        usuario = getattr(request, "user", None)
+        return (
+            usuario is not None
+            and usuario.is_authenticated
+            and hasattr(usuario, "rol")
+            and usuario.rol.nombre == "administrador"
+        )
+
+    def validate_email(self, value):
+        email = value.strip().lower()
+        if not self._es_administrador() and not email.endswith(f"@{DOMINIO_INSTITUCIONAL}"):
+            raise serializers.ValidationError(
+                f"El correo debe pertenecer al dominio @{DOMINIO_INSTITUCIONAL}."
+            )
+        return email
+
+    def validate_rol(self, value):
+        if "rol" not in self.initial_data:
+            return value
+        if not self._es_administrador():
+            raise serializers.ValidationError("No tienes permiso para asignar un rol en el registro.")
+        return value
 
     def validate_telefono(self, value):
         return validar_y_normalizar_telefono(value, default_region="PE", obligatorio=True)
@@ -131,6 +258,7 @@ class UsuarioRegistroSerializer(RechazarCamposNoPermitidosMixin, serializers.Mod
             "dni",
             "telefono",
             "tipo",
+            "rol",
             "facultad",
             "departamento_carrera",
             "password",
@@ -151,26 +279,6 @@ class UsuarioRegistroSerializer(RechazarCamposNoPermitidosMixin, serializers.Mod
         }
 
 
-class FotoPerfilUsuario(serializers.ImageField):
-    """Devuelve la foto del usuario como una URL accesible para el navegador.
-
-    Al igual que en inventario, en desarrollo antepone `MEDIA_URL_PUBLICA` para
-    evitar el host interno del contenedor (`backend:8000`) generado por DRF
-    cuando hay contexto de request, permitiendo que el navegador del usuario
-    pueda cargar y persistir la imagen tras recargar la página.
-    """
-
-    def to_representation(self, value):
-        if not value:
-            return None
-
-        url = value.url
-        if url.startswith(("http://", "https://")):
-            return url
-
-        return f"{settings.MEDIA_URL_PUBLICA.rstrip('/')}/{url.lstrip('/')}"
-
-
 class PerfilUsuarioSerializer(serializers.Serializer):
     """Contrato de salida del perfil con los datos institucionales y de contacto."""
 
@@ -179,7 +287,7 @@ class PerfilUsuarioSerializer(serializers.Serializer):
     email = serializers.EmailField()
     email_secundario = serializers.EmailField(allow_blank=True, required=False, default="")
     dni = serializers.CharField()
-    telefono = serializers.CharField(allow_blank=True)
+    telefono = serializers.CharField()
     telefono_secundario = serializers.CharField(allow_blank=True, required=False, default="")
     telefono_terciario = serializers.CharField(allow_blank=True, required=False, default="")
     tipo = serializers.ChoiceField(choices=TIPOS_USUARIO)
@@ -187,7 +295,12 @@ class PerfilUsuarioSerializer(serializers.Serializer):
     departamento_carrera = serializers.CharField(allow_blank=True, required=False, default="")
     reputacion_puntaje = serializers.IntegerField()
     reputacion_tier = serializers.CharField()
+    reputacion_puntos_ganados_semana = serializers.IntegerField(required=False, default=0)
+    reputacion_tope_semanal = serializers.IntegerField(required=False, default=60)
     foto_perfil = FotoPerfilUsuario(allow_null=True, required=False)
+    prestamos_activos = serializers.IntegerField(required=False, default=0)
+    maximo_prestamos_activos = serializers.IntegerField(required=False, default=0)
+    tiene_prestamos_vencidos = serializers.BooleanField(required=False, default=False)
 
 
 class PerfilElegibilidadPrestamoSerializer(serializers.ModelSerializer):
@@ -207,7 +320,12 @@ class ActualizarPerfilSerializer(RechazarCamposNoPermitidosMixin, serializers.Se
     contrato y son rechazados automáticamente si se intentan enviar.
     """
 
-    telefono = serializers.CharField(max_length=30, required=False, allow_blank=True)
+    telefono = serializers.CharField(
+        max_length=30,
+        required=False,
+        allow_blank=False,
+        error_messages={"blank": "El teléfono principal es obligatorio."},
+    )
     telefono_secundario = serializers.CharField(max_length=30, required=False, allow_blank=True)
     telefono_terciario = serializers.CharField(max_length=30, required=False, allow_blank=True)
     email_secundario = serializers.EmailField(
@@ -223,9 +341,7 @@ class ActualizarPerfilSerializer(RechazarCamposNoPermitidosMixin, serializers.Se
     eliminar_foto_perfil = serializers.BooleanField(required=False)
 
     def validate_telefono(self, value):
-        if not value or not str(value).strip():
-            return ""
-        return validar_y_normalizar_telefono(value, default_region="PE", obligatorio=False)
+        return validar_y_normalizar_telefono(value, default_region="PE", obligatorio=True)
 
     def validate_telefono_secundario(self, value):
         if not value or not str(value).strip():
@@ -310,4 +426,10 @@ class SesionUsuarioSerializer(serializers.Serializer):
     estado = serializers.ChoiceField(choices=ESTADOS_USUARIO)
     reputacion_tier = serializers.ChoiceField(choices=TIERS)
     reputacion_puntaje = serializers.IntegerField(required=False, default=0)
+    reputacion_puntos_ganados_semana = serializers.IntegerField(required=False, default=0)
+    reputacion_tope_semanal = serializers.IntegerField(required=False, default=60)
+    prestamos_activos = serializers.IntegerField(required=False, default=0)
+    maximo_prestamos_activos = serializers.IntegerField(required=False, default=0)
+    reservas_activas = serializers.IntegerField(required=False, default=0)
+    maximo_reservas_activas = serializers.IntegerField(required=False, default=0)
     foto_perfil = FotoPerfilUsuario(read_only=True, required=False, allow_null=True)

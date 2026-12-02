@@ -8,6 +8,7 @@ import {
   obtenerFechaMaximaFinPrestamo,
   obtenerMinutosMaximosMaterial,
   obtenerElementosSinFoto,
+  tieneMaterialActualmentePrestado,
   validarFoto,
   validarFormularioPrestamo,
 } from './validacionesPrestamo'
@@ -264,15 +265,15 @@ describe('validarFormularioPrestamo', () => {
     })
     expect(evaluarCambioDuracion('-1', '3', 'horas', materialVr)).toEqual({
       valor: '3',
-      error: 'La duración pactada debe ser de al menos 1 hora (60 minutos) y máximo 6 horas; la tolerancia de 30 minutos queda dentro del máximo total de 15 días.',
+      error: 'La duración del préstamo debe ser de al menos 1 hora (60 minutos) y máximo 6 horas; la tolerancia de 30 minutos queda dentro del máximo total de 15 días.',
     })
     expect(evaluarCambioDuracion('0', '3', 'horas', materialVr)).toEqual({
       valor: '3',
-      error: 'La duración pactada debe ser de al menos 1 hora (60 minutos) y máximo 6 horas; la tolerancia de 30 minutos queda dentro del máximo total de 15 días.',
+      error: 'La duración del préstamo debe ser de al menos 1 hora (60 minutos) y máximo 6 horas; la tolerancia de 30 minutos queda dentro del máximo total de 15 días.',
     })
     expect(evaluarCambioDuracion('1.5', '3', 'horas', materialVr)).toEqual({
       valor: '3',
-      error: 'La duración pactada debe ser de al menos 1 hora (60 minutos) y máximo 6 horas; la tolerancia de 30 minutos queda dentro del máximo total de 15 días.',
+      error: 'La duración del préstamo debe ser de al menos 1 hora (60 minutos) y máximo 6 horas; la tolerancia de 30 minutos queda dentro del máximo total de 15 días.',
     })
     expect(evaluarCambioDuracion('6', '3', 'horas', materialVr)).toEqual({ valor: '6', error: '' })
     expect(evaluarCambioDuracion('60', '30', 'minutos', materialVr)).toEqual({ valor: '60', error: '' })
@@ -318,5 +319,21 @@ describe('validarFormularioPrestamo', () => {
       1: 'La imagen no es válida.',
     })
     expect(mapearErroresFotoChecklist(null)).toEqual({})
+  })
+
+  it('detecta cuando el prestatario ya tiene un ejemplar del mismo material en préstamo (PRTCAD-232)', () => {
+    const perfil = { materiales_prestados_ids: ['mat-1', 'mat-9'] }
+
+    expect(tieneMaterialActualmentePrestado(perfil, { id: 'mat-1' })).toBe(true)
+    expect(tieneMaterialActualmentePrestado(perfil, { id: 'mat-2' })).toBe(false)
+    expect(tieneMaterialActualmentePrestado({ materiales_prestados_ids: [] }, { id: 'mat-1' })).toBe(false)
+    expect(tieneMaterialActualmentePrestado(null, { id: 'mat-1' })).toBe(false)
+    expect(tieneMaterialActualmentePrestado(perfil, null)).toBe(false)
+
+    const errores = validarFormularioPrestamo({
+      ...formularioValido,
+      yaTieneMaterialPrestado: true,
+    })
+    expect(errores.material).toMatch(/ya tiene un ejemplar en préstamo/)
   })
 })

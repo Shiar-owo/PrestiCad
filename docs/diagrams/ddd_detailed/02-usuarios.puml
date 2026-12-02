@@ -1,14 +1,16 @@
 @startuml
-title Contexto: Gestión de Usuarios\n<b>Modelo de Dominio DDD</b>
+title Contexto: Identidad y Acceso (Usuarios)\n<b>Modelo de Dominio DDD — PrestiCad</b>
 
 skinparam {
   shadowing false
   defaultFontSize 11
   defaultFontName "Segoe UI"
   classAttributeIconSize 0
-  linetype ortho
+  linetype polyline
   roundcorner 8
-  padding 5
+  padding 6
+  nodesep 65
+  ranksep 65
 }
 
 skinparam class<<Aggregate Root>> {
@@ -19,11 +21,23 @@ skinparam class<<Aggregate Root>> {
   BorderThickness 2
 }
 
+skinparam class<<Entity>> {
+  BackgroundColor #E1F5FE
+  BorderColor #0288D1
+  FontColor #01579B
+}
+
 skinparam class<<Value Object>> {
   BackgroundColor #FFFFFF
   BorderColor #90A4AE
   FontColor #37474F
   FontStyle italic
+}
+
+skinparam class<<Enumeration>> {
+  BackgroundColor #F3E5F5
+  BorderColor #7B1FA2
+  FontColor #4A148C
 }
 
 skinparam note {
@@ -35,74 +49,129 @@ skinparam note {
 
 skinparam arrow {
   Color #455A64
-  FontSize 9
-  FontColor #546E7A
+  FontSize 10
+  FontColor #37474F
 }
 
 ' ============================================================
-' AGREGADOS Y OBJETOS DE VALOR
+' AGREGADOS, ENTIDADES, VALUE OBJECTS Y ENUMERACIONES
 ' ============================================================
 
 class Usuario <<Aggregate Root>> {
   --
   __ Identidad __
-  id : UUID
+  id : Integer
+  {field} dni : String(8) {unique}
   nombre : String
-  email : String
-  contrasena : String
-  __ Estado __
-  activo : Boolean
-  fechaRegistro : DateTime
-  __ Dominio __
-  -tipoUsuario : TipoUsuario
-  -perfil : Perfil
+  apellido : String
+  email : Email {unique}
+  __ Estado, Afiliación y Contacto __
+  -tipo : TipoUsuario
+  -estado : EstadoUsuario
+  -contacto : DatosContacto
+  {field} rol_id : Integer (FK Rol)
+  __ Metadata __
+  created_at : DateTime
+  updated_at : DateTime
   --
-  +registrar(tipo) : Usuario
   +actualizarPerfil(datos) : void
+  +cambiarRol(nuevoRol) : void
+  +cambiarEstado(nuevoEstado) : void
   +estaActivo() : Boolean
 }
 
-class TipoUsuario <<Value Object>> {
+class Rol <<Entity>> {
+  --
+  __ Catálogo de Referencia __
+  id : Integer
+  -nombre : NombreRol {unique}
+  descripcion : String
+}
+
+class Credencial <<Entity>> {
+  --
+  __ Entidad Interna (1:1) __
+  id : Integer
+  usuario_id : Integer {1:1}
+  email : Email {unique}
+  password_hash : String
+  failed_attempts : Integer
+  locked_until : DateTime
+  --
+  +verificarPassword(clave) : Boolean
+  +registrarFallo() : void
+  +estaBloqueada(ahora) : Boolean
+  +reiniciarIntentos() : void
+}
+
+class DatosContacto <<Value Object>> {
+  {field} telefono : String (E.164, obligatorio)
+  telefono_secundario : String
+  telefono_terciario : String
+  email_secundario : Email
+  facultad : String
+  departamento_carrera : String
+  {field} foto_perfil : Image (≤ 4 MB)
+}
+
+enum NombreRol <<Enumeration>> {
+  PRESTATARIO
+  GESTOR
+  ADMINISTRADOR
+}
+
+enum TipoUsuario <<Enumeration>> {
   ALUMNO
   DOCENTE
   ADMINISTRATIVO
-  GESTOR_ALMACEN
-  ADMINISTRADOR_SISTEMA
 }
 
-class Perfil <<Value Object>> {
-  telefono : String
-  direccion : String
-  carrera : String
-  departamento : String
+enum EstadoUsuario <<Enumeration>> {
+  ACTIVO
+  INACTIVO
 }
 
 ' ============================================================
 ' RELACIONES
 ' ============================================================
 
-Usuario *-- TipoUsuario
-Usuario *-- Perfil
+Usuario "1" *-- "1" Credencial : posee >
+Usuario "0..*" --> "1" Rol : tiene un rol >
+Rol "1" *-- "1" NombreRol
+Usuario "1" *-- "1" TipoUsuario
+Usuario "1" *-- "1" EstadoUsuario
+Usuario "1" *-- "1" DatosContacto
 
 ' ============================================================
 ' REGLAS DE NEGOCIO
 ' ============================================================
 
 note top of Usuario
-  <b>Identidad y Acceso — BC Genérico</b>
-  ═══════════════════════════════════════
-  Responsabilidad: ¿quién es y puede
-  entrar al sistema?
-  ──────────────────────────────────────
-  <b>NO contiene:</b>
-  ● Puntaje de reputación → PerfilDeReputacion
-  ● Tier → PerfilDeReputacion
-  ● Historial de préstamos → BC Préstamos
-  ──────────────────────────────────────
-  La reputación se gestiona en el
-  BC <b>Reputación y Confianza</b> a través
-  del aggregate PerfilDeReputacion
-  (relación 1:1 por usuarioId)
+  <b>Identidad y Acceso — BC Genérico (HU01, HU02, HU03)</b>
+  ====
+  • El registro público exige correo @unsa.edu.pe, DNI único
+    de 8 dígitos y teléfono obligatorio en formato E.164.
+  • El Administrador puede registrar cuentas con rol elegible
+    y correo no institucional previa confirmación.
+  • Cada usuario tiene exactamente <b>1 Rol</b> asignado; un
+    administrador no puede cambiar su propio rol ni inactivarse.
+  • No se permite eliminar cuentas con préstamos activos;
+    desactivar una cuenta impide nuevos accesos y préstamos,
+    pero permite cerrar devoluciones pendientes.
+  ----
+  <b>Separación con el BC Reputación:</b>
+  • Puntaje, Tier, tope semanal e historial pertenecen al
+    BC <b>Reputación</b> (relación 1:1 por usuario_id).
+end note
+
+note bottom of Credencial
+  <b>Política de Seguridad y Sesión</b>
+  ====
+  • Contraseñas protegidas con hash PBKDF2.
+  • Bloqueo temporal de <b>15 minutos</b> tras
+    <b>5 intentos fallidos</b> consecutivos.
+  • Sesión por cookies HTTP-only con cierre
+    automático por inactividad (<b>30 min</b>).
 end note
 
 @enduml

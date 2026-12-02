@@ -16,6 +16,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from apps.inventario import services
+from apps.compartido.pagination import PaginacionEstandar
 from apps.inventario.models import InstanciaMaterial, Material
 from apps.inventario.permissions import EsGestorOAdministrador
 from apps.inventario.serializers import (
@@ -155,18 +156,37 @@ class MaterialSearchView(ListAPIView):
 
     serializer_class = MaterialSerializer
     permission_classes = [AllowAny]
+    pagination_class = PaginacionEstandar
 
     def get_queryset(self):
         params = self.request.query_params
         q = params.get("q")
         categoria = params.get("categoria") or params.get("tipo")
         estado = params.get("estado")
+        tier_minimo = params.get("tier_minimo") or params.get("tier_minimo_requerido")
 
         return services.buscar_materiales(
             q=q,
             categoria=categoria,
             estado=estado,
+            tier_minimo=tier_minimo,
         )
+
+
+class MaterialInventarioPaginadoView(ListAPIView):
+    """Listado paginado para la tabla de gestión; no altera el endpoint legado."""
+    serializer_class = MaterialSerializer
+    permission_classes = [EsGestorOAdministrador]
+    pagination_class = PaginacionEstandar
+
+    def get_queryset(self):
+        params = self.request.query_params
+        queryset = services.buscar_materiales(
+            q=params.get("q"),
+            tipo=params.get("tipo") or params.get("categoria"),
+            tier_minimo=params.get("tier_minimo") or params.get("tier_minimo_requerido"),
+        )
+        return queryset.order_by("nombre", "id")
 
 
 class InstanciaMaterialListCreateView(ListCreateAPIView):

@@ -45,12 +45,18 @@ export function obtenerFechaMaximaFinPrestamo(fechaInicio, material = null) {
 
 export function mensajeRangoDuracion(material = null) {
   const maximoMinutos = obtenerMinutosMaximosMaterial(material)
-  return `La duración pactada debe ser de al menos 1 hora (60 minutos) y máximo ${formatearDuracionMinutos(maximoMinutos)}; la tolerancia de 30 minutos queda dentro del máximo total de ${DURACION_MAXIMA_PRESTAMO_DIAS} días.`
+  return `La duración del préstamo debe ser de al menos 1 hora (60 minutos) y máximo ${formatearDuracionMinutos(maximoMinutos)}; la tolerancia de 30 minutos queda dentro del máximo total de ${DURACION_MAXIMA_PRESTAMO_DIAS} días.`
 }
 
 export function ayudaRangoDuracion(material = null) {
   const maximoMinutos = obtenerMinutosMaximosMaterial(material)
-  return `Mínimo 1 hora (60 minutos) · Máximo pactado para este material: ${formatearDuracionMinutos(maximoMinutos)} · La tolerancia de 30 minutos queda dentro del máximo total de ${DURACION_MAXIMA_PRESTAMO_DIAS} días.`
+  return `Mín. 1 h (60 min) · Máx. para este material: ${formatearDuracionMinutos(maximoMinutos)} · La tolerancia de 30 minutos está incluida en el tope de ${DURACION_MAXIMA_PRESTAMO_DIAS} días.`
+}
+
+export function tieneMaterialActualmentePrestado(perfil, material) {
+  if (!material?.id || !Array.isArray(perfil?.materiales_prestados_ids)) return false
+  const idObjetivo = String(material.id)
+  return perfil.materiales_prestados_ids.some((id) => String(id) === idObjetivo)
 }
 
 export function validarFormularioPrestamo({
@@ -65,6 +71,7 @@ export function validarFormularioPrestamo({
   compromisoResponsabilidad,
   esExcepcion = false,
   garantiaReutilizada = false,
+  yaTieneMaterialPrestado = false,
   fechaFin = null,
   diasNoLaborables = [],
 }) {
@@ -82,9 +89,11 @@ export function validarFormularioPrestamo({
   }
   if (!material) {
     errores.material = 'Selecciona un material disponible.'
+  } else if (yaTieneMaterialPrestado) {
+    errores.material = 'El prestatario ya tiene un ejemplar en préstamo de este material.'
   }
   if (!instanciaId) {
-    errores.instancia_id = 'Selecciona una instancia disponible.'
+    errores.instancia_id = 'Selecciona un ejemplar disponible.'
   }
   if (
     valorTiempo === ''
@@ -98,7 +107,7 @@ export function validarFormularioPrestamo({
   } else if (minutos < DURACION_MINIMA_PRESTAMO_MINUTOS) {
     errores.dias = 'El tiempo mínimo de préstamo es de 1 hora (60 minutos).'
   } else if (minutos > maximoMinutos) {
-    errores.dias = `El plazo pactado supera el máximo permitido para este material (${formatearDuracionMinutos(maximoMinutos)}); la tolerancia de 30 minutos queda dentro del máximo total de ${DURACION_MAXIMA_PRESTAMO_DIAS} días.`
+    errores.dias = `El tiempo solicitado supera el máximo permitido para este material (${formatearDuracionMinutos(maximoMinutos)}); la tolerancia de 30 minutos queda dentro del máximo total de ${DURACION_MAXIMA_PRESTAMO_DIAS} días.`
   }
 
   if (fechaFin) {
@@ -112,7 +121,7 @@ export function validarFormularioPrestamo({
       } else {
         const minutosFin = fin.getHours() * 60 + fin.getMinutes()
         if (minutosFin < 8 * 60 || minutosFin > 17 * 60 + 30) {
-          errores.dias = 'La devolución pactada debe ser de lunes a viernes entre 08:00 y 17:30.'
+          errores.dias = 'La devolución debe realizarse dentro del horario de atención, de lunes a viernes entre 08:00 y 17:30.'
         }
       }
     }

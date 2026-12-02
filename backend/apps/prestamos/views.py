@@ -8,6 +8,8 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.compartido.busqueda import expresion_texto_normalizado, normalizar_termino
+from apps.compartido.pagination import PaginacionEstandar
 from apps.prestamos.constants import ESTADOS_PRESTAMO
 from apps.prestamos.consultar_serializers import (
     PrestamoDevolucionDetalleSerializer,
@@ -104,12 +106,15 @@ class BuscarPrestatariosView(APIView):
 
     def get(self, request):
         prefijo = request.query_params.get("dni", "").strip()
-        if not prefijo:
+        nombre = request.query_params.get("nombre", "").strip()
+        if not prefijo and not nombre:
             return Response([])
 
-        serializer = BusquedaPrestatarioSerializer(data={"dni": prefijo})
+        serializer = BusquedaPrestatarioSerializer(data={"dni": prefijo} if prefijo else {"nombre": nombre})
         serializer.is_valid(raise_exception=True)
-        prestatarios = buscar_prestatarios_por_dni(serializer.validated_data["dni"])
+        criterio = serializer.validated_data.get("dni") or serializer.validated_data["nombre"]
+        incluir_inactivos = request.query_params.get("incluir_inactivos") == "1"
+        prestatarios = buscar_prestatarios_por_dni(criterio, incluir_inactivos=incluir_inactivos)
         return Response(SugerenciaPrestatarioSerializer(prestatarios, many=True).data)
 
 
@@ -120,7 +125,37 @@ class MisPrestamosView(APIView):
 
     def get(self, request):
         prestamos = consultar_prestamos_usuario(request.usuario_autenticado.id)
-        return Response(PrestamoConsultaSerializer(prestamos, many=True).data)
+        prestamos_activos = prestamos.filter(estado_consulta__in=("activo", "vencido")).count()
+        nombre = request.query_params.get("nombre", "").strip()
+        estado = request.query_params.get("estado", "").strip()
+        if nombre:
+            prestamos = prestamos.annotate(
+                material_nombre_normalizado=expresion_texto_normalizado("material__nombre"),
+            )
+            for termino in nombre.split():
+                prestamos = prestamos.filter(
+                    material_nombre_normalizado__contains=normalizar_termino(termino)
+                )
+        if estado and estado != "todos":
+            estados_validos = {valor for valor, _ in ESTADOS_PRESTAMO}
+            if estado in estados_validos:
+                prestamos = prestamos.filter(estado_consulta=estado)
+            else:
+                prestamos = prestamos.none()
+
+        usa_paginacion = any(
+            parametro in request.query_params
+            for parametro in ("page", "page_size", "nombre", "estado")
+        )
+        if not usa_paginacion:
+            return Response(PrestamoConsultaSerializer(prestamos, many=True).data)
+
+        paginador = PaginacionEstandar()
+        pagina = paginador.paginate_queryset(prestamos, request, view=self)
+        datos = PrestamoConsultaSerializer(pagina, many=True).data
+        respuesta = paginador.get_paginated_response(datos)
+        respuesta.data["prestamos_activos"] = prestamos_activos
+        return respuesta
 
 
 class HistorialPrestamosPagination(PageNumberPagination):
@@ -138,12 +173,16 @@ class HistorialPrestamosView(GenericAPIView):
 
     def get(self, request):
         dni = request.query_params.get("dni", "").strip()
+        parametros_filtro = {}
+        for campo_fecha in ("fecha_desde", "fecha_hasta"):
+            valor_fecha = request.query_params.get(campo_fecha)
+            if valor_fecha:
+                parametros_filtro[campo_fecha] = valor_fecha
         if dni:
-            filtro = FiltroHistorialPrestamosSerializer(data={"dni": dni})
-            filtro.is_valid(raise_exception=True)
-            dni = filtro.validated_data["dni"]
-        else:
-            dni = None
+            parametros_filtro["dni"] = dni
+        filtro = FiltroHistorialPrestamosSerializer(data=parametros_filtro)
+        filtro.is_valid(raise_exception=True)
+        dni = filtro.validated_data.get("dni")
 
         nombre = request.query_params.get("nombre", "").strip() or None
 
@@ -155,7 +194,13 @@ class HistorialPrestamosView(GenericAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        prestamos = consultar_historial_prestamos(estado=estado, dni=dni, nombre=nombre)
+        prestamos = consultar_historial_prestamos(
+            estado=estado,
+            dni=dni,
+            nombre=nombre,
+            fecha_desde=filtro.validated_data.get("fecha_desde"),
+            fecha_hasta=filtro.validated_data.get("fecha_hasta"),
+        )
         pagina = self.paginate_queryset(prestamos)
         serializer = self.get_serializer(pagina, many=True)
         return self.get_paginated_response(serializer.data)
@@ -175,7 +220,7 @@ class HistorialMaterialView(GenericAPIView):
         try:
             prestamos, resumen = consultar_historial_por_material(
                 material_id,
-                instancia_id=filtro.validated_data["instancia_id"],
+                instancia_id=filtro.validated_data.get("instancia_id"),
                 fecha_desde=filtro.validated_data.get("desde"),
                 fecha_hasta=filtro.validated_data.get("hasta"),
             )
@@ -346,6 +391,12 @@ class EstimarDevolucionView(APIView):
             resultado = estimar_devolucion(
                 prestamo_id=prestamo_id,
                 checklist_devolucion=serializer.validated_data["checklist"],
+                justificacion_tardanza=serializer.validated_data.get(
+                    "justificacion_tardanza", ""
+                ),
+                tardanza_justificada=serializer.validated_data.get(
+                    "tardanza_justificada", False
+                ),
             )
         except PrestamoError as error:
             return _respuesta_error(error)
@@ -369,6 +420,12 @@ class RegistrarDevolucionView(APIView):
                 checklist_devolucion=serializer.validated_data["checklist"],
                 fotos_checklist=serializer.validated_data.get("fotos_checklist", []),
                 realizado_por=request.usuario_autenticado,
+                justificacion_tardanza=serializer.validated_data.get(
+                    "justificacion_tardanza", ""
+                ),
+                tardanza_justificada=serializer.validated_data.get(
+                    "tardanza_justificada", False
+                ),
             )
         except PrestamoError as error:
             return _respuesta_error(error)

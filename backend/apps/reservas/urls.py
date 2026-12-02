@@ -2,6 +2,7 @@ from django.urls import path
 
 from apps.reservas.views import (
     AprobarExcepcionReservaView,
+    AvisosCancelacionUsuarioView,
     CancelarReservaView,
     ColaMaterialView,
     CrearReservaExcepcionalView,
@@ -9,6 +10,8 @@ from apps.reservas.views import (
     DescargarDocumentoGarantiaReservaView,
     DiaNoLaborableDetailView,
     DiasNoLaborablesListCreateView,
+    HistorialReservasView,
+    MarcarAvisoCancelacionVistoView,
     MisReservasView,
     ReservaConfirmadaConversionView,
     RechazarReservaView,
@@ -32,6 +35,17 @@ urlpatterns = [
         name="crear-reserva-excepcion",
     ),
     path("reservas/mis-reservas/", MisReservasView.as_view(), name="mis-reservas"),
+    path(
+        "reservas/avisos-cancelacion/",
+        AvisosCancelacionUsuarioView.as_view(),
+        name="avisos-cancelacion-usuario",
+    ),
+    path(
+        "reservas/<uuid:id>/marcar-aviso-visto/",
+        MarcarAvisoCancelacionVistoView.as_view(),
+        name="marcar-aviso-cancelacion-visto",
+    ),
+    path("reservas/historial/", HistorialReservasView.as_view(), name="historial-reservas"),
     path("reservas/cola/", ColaMaterialView.as_view(), name="cola-reservas-general"),
     path(
         "reservas/cola/<uuid:material_id>/",

@@ -67,6 +67,10 @@ class Reserva(models.Model):
     )
     motivo_rechazo = models.TextField(blank=True, default="")
     motivo_cancelacion = models.TextField(blank=True, default="")
+    aviso_cancelacion_pendiente = models.BooleanField(
+        default=False,
+        help_text="Indica si el prestatario tiene pendiente ver el aviso de cancelación automática por día no laborable.",
+    )
     fecha_solicitud = models.DateTimeField(default=timezone.now)
     fecha_limite_espera = models.DateTimeField(null=True, blank=True)
     fecha_confirmacion = models.DateTimeField(null=True, blank=True)

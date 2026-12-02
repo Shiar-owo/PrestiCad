@@ -1,6 +1,7 @@
 """Estados del ciclo de vida de un préstamo."""
 
 from apps.compartido.constants import (
+    MAXIMO_ACTIVOS_SIMULTANEOS_POR_TIER,
     MAXIMO_DURACION_DIAS,
     MAXIMO_DURACION_PACTADA_MINUTOS,
     TOLERANCIA_DEVOLUCION_MINUTOS,
@@ -23,6 +24,24 @@ ESTADOS_GARANTIA = [
 ]
 
 ESTADOS_QUE_OCUPAN_UNIDAD = ("activo", "vencido")
+
+MAXIMO_PRESTAMOS_ACTIVOS_TIER = MAXIMO_ACTIVOS_SIMULTANEOS_POR_TIER
+
+MENSAJES_ERROR_PRESTAMO = {
+    "limite_prestamos_alcanzado": (
+        "El prestatario ha alcanzado el límite máximo de préstamos activos permitidos "
+        "para su nivel de reputación ({maximo} activos)."
+    ),
+    "prestamo_vencido_pendiente": (
+        "El prestatario tiene al menos un préstamo vencido pendiente de devolución. "
+        "Debe regularizar su situación antes de recibir nuevos materiales."
+    ),
+    "material_ya_prestado": (
+        "El prestatario ya tiene un ejemplar en préstamo de este material. "
+        "Solo se permite un ejemplar del mismo material por usuario a la vez."
+    ),
+}
+
 
 # Límites para sugerir prestatarios al registrar una entrega.
 MINIMO_DIGITOS_BUSQUEDA_PRESTATARIO = 3

@@ -45,6 +45,7 @@ function formatearFechaDiaLarga(isoFecha) {
 export default function CalendarioDisponibilidad({
   materialId,
   fechaSeleccionada,
+  fechaFinSeleccionada,
   onSeleccionarFecha,
   soloLectura = false,
   mostrarDetalleEventos = true,
@@ -58,6 +59,19 @@ export default function CalendarioDisponibilidad({
   const [diaInspeccionado, setDiaInspeccionado] = useState('')
   const [cargando, setCargando] = useState(false)
   const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (!fechaSeleccionada) return
+    const [anioSeleccionado, mesSeleccionado] = fechaSeleccionada.split('-').map(Number)
+    if (!anioSeleccionado || !mesSeleccionado || mesSeleccionado < 1 || mesSeleccionado > 12) return
+
+    setFechaBase((actual) => (
+      actual.getFullYear() === anioSeleccionado && actual.getMonth() === mesSeleccionado - 1
+        ? actual
+        : new Date(anioSeleccionado, mesSeleccionado - 1, 1)
+    ))
+    setDiaInspeccionado(fechaSeleccionada)
+  }, [fechaSeleccionada])
 
   const mes = fechaBase.getMonth()
   const anio = fechaBase.getFullYear()
@@ -188,7 +202,7 @@ export default function CalendarioDisponibilidad({
     )
   }, [datosDisponibilidad])
 
-  const fechaActivaDetalle = diaInspeccionado || fechaSeleccionada || ''
+  const fechaActivaDetalle = diaInspeccionado || fechaSeleccionada || fechaFinSeleccionada || ''
   const celdaActivaDetalle = useMemo(() => {
     if (!fechaActivaDetalle) return null
     return celdasMes.find((celda) => celda && celda.isoFecha === fechaActivaDetalle) || null
@@ -272,7 +286,10 @@ export default function CalendarioDisponibilidad({
                 return <div key={`vacia-${idx}`} className="h-14 rounded-lg bg-superficie-suave/30" />
               }
 
-              const seleccionada = (fechaSeleccionada || diaInspeccionado) === celda.isoFecha
+              const seleccionada =
+                fechaSeleccionada === celda.isoFecha ||
+                fechaFinSeleccionada === celda.isoFecha ||
+                (!fechaSeleccionada && !fechaFinSeleccionada && diaInspeccionado === celda.isoFecha)
               const deshabilitadaParaSeleccion = celda.esPasado || celda.esFinDeSemana || celda.esInhabilitado
               const botonDeshabilitado = soloLectura
                 ? (celda.esFinDeSemana && celda.ocupaciones.length === 0)

@@ -15,7 +15,7 @@ Credencial                      Usuario
 ├── failed_attempts             ├── dni, telefono
                                 ├── facultad, departamento_carrera
 └── locked_until                ├── tipo, rol, estado
-                                ├── reputacion_puntaje (-500 a 500)
+                                ├── reputacion_puntaje (-350 a 350)
                                 ├── reputacion_tier (Avanzado/Estándar/Restringido)
                                 └── created_at, updated_at
 
@@ -287,7 +287,7 @@ InstanciaMaterial               Reserva
 
 | # | Tarea | Tipo |
 |---|-------|------|
-| T12.01 | Implementar servicio de reputación con rango [-500, 500] sobre campos de Usuario | Backend |
+| T12.01 | Implementar servicio de reputación con rango [-350, 350] sobre campos de Usuario | Backend |
 | T12.02 | Implementar cálculo automático de Tier según puntaje | Backend |
 | T12.03 | Implementar clamping de puntos (no salir del rango) | Backend |
 | T12.04 | Absorbida por `GET /api/usuarios/perfil/`, que ya expone puntaje y Tier; no crear endpoint redundante | Backend |

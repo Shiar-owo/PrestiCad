@@ -5,7 +5,7 @@ from contextlib import contextmanager, nullcontext
 import json
 import tempfile
 import unittest
-from datetime import timedelta
+from datetime import time, timedelta
 from io import BytesIO
 from pathlib import Path
 from threading import Barrier
@@ -87,10 +87,15 @@ def registrar_prestamo(**datos):
     )
     ahora = timezone.localtime(timezone.now())
     contexto_hora = nullcontext()
-    if ahora.hour < 8 or ahora.hour > 18:
+    if ahora.time() < time(8, 0) or ahora.time() > time(18, 0):
+        hora_entrega = ahora.replace(hour=10, minute=0, second=0, microsecond=0)
+        if hora_entrega <= ahora:
+            hora_entrega += timedelta(days=1)
+        while hora_entrega.weekday() > 4:
+            hora_entrega += timedelta(days=1)
         contexto_hora = patch(
             "apps.prestamos.services.timezone.now",
-            return_value=ahora.replace(hour=10, minute=0, second=0, microsecond=0),
+            return_value=hora_entrega,
         )
     with contexto_hora:
         with patch.object(
@@ -99,6 +104,17 @@ def registrar_prestamo(**datos):
             _ALMACENAMIENTO_FOTOS_TEST,
         ):
             return registrar_prestamo_real(**datos)
+
+
+def _proxima_entrega_en_horario():
+    ahora = timezone.localtime(timezone.now())
+    dias_hasta_lunes = (-ahora.weekday()) % 7
+    lunes = (ahora + timedelta(days=dias_hasta_lunes)).replace(
+        hour=10, minute=0, second=0, microsecond=0
+    )
+    if lunes <= ahora:
+        lunes += timedelta(days=7)
+    return lunes
 
 
 def crear_pdf(nombre):
@@ -299,6 +315,7 @@ def crear_usuario(email, dni, rol="prestatario", **cambios):
         apellido="Torres",
         email=email,
         dni=dni,
+        telefono="987654321",
         tipo="docente",
         facultad="Ingeniería",
         password="ClaveSegura123",
@@ -321,6 +338,7 @@ def crear_material(**cambios):
     if "tiempo_maximo_prestamo" not in cambios and "tier_minimo_requerido" not in cambios:
         datos["tiempo_maximo_prestamo"] = 4320
     datos.update(cambios)
+    datos.setdefault("precio", "450.00" if datos.get("es_alto_valor") else "50.01")
     material = registrar_material(**datos)
     if estado:
         material.estado = estado
@@ -424,6 +442,12 @@ class RegistrarPrestamoServiceTestCase(TestCase):
             reputacion_puntaje=300,
             reputacion_tier="avanzado",
         )
+        otro_avanzado = crear_usuario(
+            "avanzado2@unsa.edu.pe",
+            "10000012",
+            reputacion_puntaje=300,
+            reputacion_tier="avanzado",
+        )
 
         with self.assertRaises(PrestamoError) as error_minimo:
             self._registrar(
@@ -448,7 +472,7 @@ class RegistrarPrestamoServiceTestCase(TestCase):
         )
 
         prestamo_vr_mas_de_8h = self._registrar(
-            dni_prestatario=avanzado.dni,
+            dni_prestatario=otro_avanzado.dni,
             material_id=gafas_vr.id,
             tiempo_prestamo_minutos=540,
             tiempo_prestamo_dias=None,
@@ -702,6 +726,8 @@ class RegistrarPrestamoServiceTestCase(TestCase):
         self.assertEqual(Prestamo.objects.count(), 0)
 
     def test_exige_ambos_pdf_para_material_de_alto_valor(self):
+        self.prestatario.reputacion_tier = "avanzado"
+        self.prestatario.save(update_fields=["reputacion_tier"])
         material = crear_material(codigo_material="EQ-003", es_alto_valor=True)
 
         with self.assertRaises(PrestamoError) as contexto:
@@ -739,6 +765,8 @@ class RegistrarPrestamoServiceTestCase(TestCase):
         self.assertEqual(Prestamo.objects.count(), 0)
 
     def test_si_falla_el_registro_de_garantia_no_quedan_archivos_ni_prestamo(self):
+        self.prestatario.reputacion_tier = "avanzado"
+        self.prestatario.save(update_fields=["reputacion_tier"])
         material = crear_material(codigo_material="EQ-004", es_alto_valor=True)
         guardar_garantia = Garantia.save
 
@@ -848,6 +876,55 @@ class RegistrarPrestamoConcurrenciaTestCase(TransactionTestCase):
         self.assertEqual(resultados.count(("rechazado", 409)), 1)
         self.assertEqual(Prestamo.objects.count(), 1)
         self.assertEqual(material.instancias.filter(estado="prestado").count(), 1)
+
+    def test_dos_registros_concurrentes_mismo_usuario_mismo_material_solo_permiten_uno(self):
+        gestor = crear_usuario("gestor-conc-mat@unsa.edu.pe", "10000023", rol="gestor")
+        prestatario = crear_usuario("conc-mismo-mat@unsa.edu.pe", "10000024")
+        material = crear_material(codigo_material="EQ-CONC-MAT", stock=2)
+        instancias_ids = list(
+            material.instancias.order_by("codigo_ejemplar").values_list("id", flat=True)
+        )
+        barrera = Barrier(2)
+        ahora_laborable = _proxima_entrega_en_horario()
+
+        def registrar(instancia_id):
+            close_old_connections()
+            try:
+                barrera.wait(timeout=10)
+                prestamo = registrar_prestamo_real(
+                    dni_prestatario=prestatario.dni,
+                    material_id=material.id,
+                    instancia_id=instancia_id,
+                    tiempo_prestamo_dias=1,
+                    checklist_inicial=CHECKLIST,
+                    fotos_checklist=[crear_foto_checklist() for _ in CHECKLIST],
+                    registrado_por=gestor,
+                )
+                return ("registrado", prestamo.id)
+            except PrestamoError as error:
+                return ("rechazado", error.status_code, error.campo)
+            finally:
+                close_old_connections()
+
+        with (
+            patch(
+                "apps.prestamos.services.timezone.now",
+                return_value=ahora_laborable,
+            ),
+            patch.object(
+                FotoChecklist._meta.get_field("imagen"),
+                "storage",
+                _ALMACENAMIENTO_FOTOS_TEST,
+            ),
+        ):
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                resultados = list(executor.map(registrar, instancias_ids))
+
+        self.assertEqual(sum(resultado[0] == "registrado" for resultado in resultados), 1)
+        self.assertEqual(resultados.count(("rechazado", 409, "material_id")), 1)
+        self.assertEqual(Prestamo.objects.count(), 1)
+        self.assertEqual(material.instancias.filter(estado="prestado").count(), 1)
+        self.assertEqual(material.instancias.filter(estado="disponible").count(), 1)
 
 
 class ConsultarPrestamosServiceTestCase(TestCase):
@@ -979,6 +1056,7 @@ class MisPrestamosAPITestCase(APITestCase):
         "tiempo_prestamo_dias",
         "estado",
         "es_excepcion",
+        "balance_puntos",
     }
 
     def setUp(self):
@@ -1075,6 +1153,7 @@ class HistorialPrestamosAPITestCase(APITestCase):
         "tiempo_prestamo_dias",
         "estado",
         "es_excepcion",
+        "balance_puntos",
         "material_snapshot",
         "instancia_snapshot",
     }
@@ -1506,6 +1585,23 @@ class HistorialMaterialAPITestCase(APITestCase):
             "porcentaje_tardias": 50.0,
         })
 
+        historial_general = self.client.get(
+            self.URL.format(material_id=material.id),
+            {
+                "desde": entrega_a_tiempo.date().isoformat(),
+                "hasta": entrega_pendiente.date().isoformat(),
+            },
+        )
+        self.assertEqual(historial_general.status_code, 200)
+        datos_generales = historial_general.json()
+        self.assertEqual(datos_generales["count"], 4)
+        self.assertEqual(datos_generales["results"][0]["id"], prestamo_pendiente.id)
+        self.assertIn(
+            prestamo_otra_instancia.id,
+            {prestamo["id"] for prestamo in datos_generales["results"]},
+        )
+        self.assertIn("codigo_ejemplar", datos_generales["results"][0])
+
     def test_historial_vacio_devuelve_estadisticas_en_cero(self):
         material = crear_material(codigo_material="MATERIAL-HIST-VACIO")
         self._iniciar_sesion(self.administrador)
@@ -1562,9 +1658,9 @@ class HistorialMaterialAPITestCase(APITestCase):
         )
         self.assertEqual(fecha_invalida.status_code, 400)
 
-        instancia_faltante = self.client.get(url)
-        self.assertEqual(instancia_faltante.status_code, 400)
-        self.assertIn("instancia_id", instancia_faltante.json())
+        historial_general = self.client.get(url)
+        self.assertEqual(historial_general.status_code, 200)
+        self.assertIn("resumen", historial_general.json())
 
         inexistente = self.client.get(
             self.URL.format(material_id=uuid4()),
@@ -1673,11 +1769,12 @@ class RegistrarPrestamoAPITestCase(APITestCase):
     URL = "/api/prestamos/"
 
     def setUp(self):
+        ahora_base = timezone.localtime(timezone.now())
+        lunes = ahora_base - timedelta(days=ahora_base.weekday())
+        fecha_fija = lunes.replace(hour=10, minute=0, second=0, microsecond=0)
         parche_hora_laboral = patch(
             "apps.prestamos.services.timezone.now",
-            return_value=timezone.localtime(timezone.now()).replace(
-                hour=10, minute=0, second=0, microsecond=0,
-            ),
+            return_value=fecha_fija,
         )
         parche_hora_laboral.start()
         self.addCleanup(parche_hora_laboral.stop)
@@ -1884,6 +1981,8 @@ class RegistrarPrestamoAPITestCase(APITestCase):
 
     def test_post_multipart_registra_garantia_y_parsea_checklist_json(self):
         self._iniciar_sesion(self.gestor)
+        self.prestatario.reputacion_tier = "avanzado"
+        self.prestatario.save(update_fields=["reputacion_tier"])
         material = crear_material(
             codigo_material="API-ALTO-VALOR",
             es_alto_valor=True,
@@ -1916,6 +2015,8 @@ class RegistrarPrestamoAPITestCase(APITestCase):
 
     def test_post_sin_pdf_rechaza_material_de_alto_valor(self):
         self._iniciar_sesion(self.gestor)
+        self.prestatario.reputacion_tier = "avanzado"
+        self.prestatario.save(update_fields=["reputacion_tier"])
         material = crear_material(
             codigo_material="API-ALTO-SIN-PDF",
             es_alto_valor=True,
@@ -2273,6 +2374,51 @@ class RegistrarPrestamoAPITestCase(APITestCase):
         self.assertIn("antes de la fecha de inicio", error.exception.mensaje)
         self.assertEqual(Prestamo.objects.count(), 0)
 
+    def test_conversion_reserva_una_hora_con_recojo_tardio_dentro_de_tolerancia(self):
+        """Una reserva de 1 hora recogida con 15 minutos de retraso se convierte exitosamente."""
+        from datetime import datetime, time as dtime
+        from apps.reservas.models import Reserva
+
+        self._iniciar_sesion(self.gestor)
+        hoy = timezone.localtime(timezone.now()).date()
+        tz = timezone.get_current_timezone()
+        inicio = timezone.make_aware(datetime.combine(hoy, dtime(10, 0)), tz)
+        fin = timezone.make_aware(datetime.combine(hoy, dtime(11, 0)), tz)
+        instancia = self.material.instancias.get()
+        reserva = Reserva.objects.create(
+            usuario=self.prestatario,
+            material=self.material,
+            instancia=instancia,
+            fecha_inicio=inicio,
+            fecha_fin=fin,
+            estado="reservada",
+            fecha_confirmacion=timezone.now(),
+            fecha_limite_recojo=inicio + timedelta(minutes=30),
+            justificacion="Reserva exacta de 1 hora",
+        )
+        instancia.estado = "reservado"
+        instancia.save(update_fields=["estado", "updated_at"])
+
+        # Llega a las 10:15 (quedan 45 minutos para devolver a las 11:00)
+        llegada = inicio + timedelta(minutes=15)
+        with patch("apps.prestamos.services.timezone.now", return_value=llegada):
+            prestamo = registrar_prestamo(
+                dni_prestatario=self.prestatario.dni,
+                material_id=self.material.id,
+                instancia_id=instancia.id,
+                reserva_id=reserva.id,
+                tiempo_prestamo_minutos=60,
+                checklist_inicial=CHECKLIST,
+                registrado_por=self.gestor,
+            )
+
+        self.assertEqual(prestamo.tiempo_prestamo_minutos, 45)
+        self.assertEqual(prestamo.fecha_limite, fin)
+        self.assertEqual(prestamo.estado, "activo")
+        prestamo.full_clean()
+        reserva.refresh_from_db()
+        self.assertEqual(reserva.estado, "convertida_en_prestamo")
+
 
 class DescargarGarantiaAPITestCase(APITestCase):
     URL = "/api/prestamos/{prestamo_id}/garantia/{tipo}/"
@@ -2284,7 +2430,11 @@ class DescargarGarantiaAPITestCase(APITestCase):
             "20000302",
             rol="administrador",
         )
-        self.prestatario = crear_usuario("prestatario-garantia@unsa.edu.pe", "20000303")
+        self.prestatario = crear_usuario(
+            "prestatario-garantia@unsa.edu.pe",
+            "20000303",
+            reputacion_tier="avanzado",
+        )
         self.material = crear_material(
             codigo_material="GARANTIA-API-001",
             es_alto_valor=True,
@@ -3004,7 +3154,7 @@ class RegistrarDevolucionServiceTestCase(DevolucionBaseTestCase):
         self.assertEqual(devolucion.resultado["deduccion_dano"], 60)
 
     def test_puntaje_se_encoge_en_el_limite_inferior(self):
-        self._marcar_prestatario(-480, "restringido")
+        self._marcar_prestatario(-330, "restringido")
         checklist = [
             {"elemento": "Carcasa", "estado": "dano_total", "observacion": "Roto"},
             {"elemento": "Cable", "estado": "sin_cambios", "observacion": ""},
@@ -3012,16 +3162,16 @@ class RegistrarDevolucionServiceTestCase(DevolucionBaseTestCase):
 
         devolucion = self._devolver(checklist=checklist)
 
-        self.assertEqual(devolucion.resultado["reputacion_despues"], -500)
+        self.assertEqual(devolucion.resultado["reputacion_despues"], -350)
         self.prestatario.refresh_from_db()
-        self.assertEqual(self.prestatario.reputacion_puntaje, -500)
+        self.assertEqual(self.prestatario.reputacion_puntaje, -350)
 
     def test_puntaje_se_encoge_en_el_limite_superior(self):
-        self._marcar_prestatario(498, "avanzado")
+        self._marcar_prestatario(348, "avanzado")
 
         devolucion = self._devolver(fecha_devolucion=self.prestamo.fecha_limite)
 
-        self.assertEqual(devolucion.resultado["reputacion_despues"], 500)
+        self.assertEqual(devolucion.resultado["reputacion_despues"], 350)
 
     def test_recalcula_el_tier_al_atravesar_un_rango(self):
         self._marcar_prestatario(210, "avanzado")
@@ -3647,3 +3797,809 @@ class ReportesDevolucionAPITestCase(DevolucionBaseTestCase):
 
         self.assertEqual(respuesta.status_code, 400)
         self.assertIn("ordenar", respuesta.json())
+
+
+class LimitesPrestamosActivosTestCase(TestCase):
+    """Reglas de negocio: límite de préstamos concurrentes por Tier (2, 3, 5), morosidad y tope de reputación."""
+
+    def setUp(self):
+        self.gestor = crear_usuario("gestor_limites@unsa.edu.pe", "10000001", rol="gestor")
+        self.prestatario_restringido = crear_usuario(
+            "restringido_lim@unsa.edu.pe",
+            "10000002",
+            reputacion_tier="restringido",
+            reputacion_puntaje=-100,
+        )
+        self.prestatario_estandar = crear_usuario(
+            "estandar_lim@unsa.edu.pe",
+            "10000003",
+            reputacion_tier="estandar",
+            reputacion_puntaje=50,
+        )
+        self.prestatario_avanzado = crear_usuario(
+            "avanzado_lim@unsa.edu.pe",
+            "10000004",
+            reputacion_tier="avanzado",
+            reputacion_puntaje=300,
+        )
+        self.registrado_por = self.gestor
+
+    def _entregar(self, usuario, material, es_excepcion=False):
+        return registrar_prestamo(
+            dni_prestatario=usuario.dni,
+            material_id=material.id,
+            tiempo_prestamo_dias=1,
+            checklist_inicial=[{"elemento": "Item", "observacion": ""}],
+            registrado_por=self.registrado_por,
+            es_excepcion=es_excepcion,
+            compromiso_responsabilidad=SimpleUploadedFile("c.pdf", b"%PDF-1.4", content_type="application/pdf") if es_excepcion else None,
+            documento_identidad=SimpleUploadedFile("d.pdf", b"%PDF-1.4", content_type="application/pdf") if es_excepcion else None,
+        )
+
+    def test_restringido_permite_maximo_dos_prestamos_activos(self):
+        m1 = crear_material(codigo_material="REST-01", tier_minimo_requerido="restringido")
+        m2 = crear_material(codigo_material="REST-02", tier_minimo_requerido="restringido")
+        m3 = crear_material(codigo_material="REST-03", tier_minimo_requerido="restringido")
+
+        self._entregar(self.prestatario_restringido, m1)
+        self._entregar(self.prestatario_restringido, m2)
+
+        # El 3er préstamo debe ser rechazado
+        with self.assertRaises(PrestamoError) as ctx:
+            self._entregar(self.prestatario_restringido, m3)
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertIn("límite máximo de préstamos activos", ctx.exception.mensaje)
+
+    def test_estandar_permite_maximo_tres_prestamos_activos(self):
+        materiales = [
+            crear_material(codigo_material=f"EST-{i:02d}", tier_minimo_requerido="estandar")
+            for i in range(1, 5)
+        ]
+        self._entregar(self.prestatario_estandar, materiales[0])
+        self._entregar(self.prestatario_estandar, materiales[1])
+        self._entregar(self.prestatario_estandar, materiales[2])
+
+        # El 4to préstamo debe ser rechazado
+        with self.assertRaises(PrestamoError) as ctx:
+            self._entregar(self.prestatario_estandar, materiales[3])
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertIn("límite máximo de préstamos activos", ctx.exception.mensaje)
+
+    def test_avanzado_permite_maximo_cinco_prestamos_activos(self):
+        materiales = [
+            crear_material(codigo_material=f"AV-{i:02d}", tier_minimo_requerido="avanzado")
+            for i in range(1, 7)
+        ]
+        for i in range(5):
+            self._entregar(self.prestatario_avanzado, materiales[i])
+
+        # El 6to préstamo debe ser rechazado
+        with self.assertRaises(PrestamoError) as ctx:
+            self._entregar(self.prestatario_avanzado, materiales[5])
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertIn("límite máximo de préstamos activos", ctx.exception.mensaje)
+
+    def test_prestamo_por_excepcion_ocupa_cupo_activo(self):
+        # Usuario restringido con 1 préstamo normal
+        m_normal = crear_material(codigo_material="EXC-01", tier_minimo_requerido="restringido")
+        self._entregar(self.prestatario_restringido, m_normal)
+
+        # Préstamo excepcional de material avanzado
+        m_avanzado1 = crear_material(codigo_material="EXC-02", tier_minimo_requerido="avanzado")
+        self._entregar(self.prestatario_restringido, m_avanzado1, es_excepcion=True)
+
+        # Ahora tiene 2 préstamos activos (alcanzó el límite de Restringido). El siguiente debe fallar:
+        m_avanzado2 = crear_material(codigo_material="EXC-03", tier_minimo_requerido="avanzado")
+        with self.assertRaises(PrestamoError) as ctx:
+            self._entregar(self.prestatario_restringido, m_avanzado2, es_excepcion=True)
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertIn("límite máximo de préstamos activos", ctx.exception.mensaje)
+
+    def test_usuario_con_prestamo_vencido_queda_bloqueado_para_nuevas_entregas(self):
+        m1 = crear_material(codigo_material="VENC-01", tier_minimo_requerido="estandar")
+        p1 = self._entregar(self.prestatario_estandar, m1)
+
+        # Marcamos p1 como vencido (solo tiene 1 activo de un máx de 3)
+        p1.fecha_limite = timezone.now() - timedelta(hours=2)
+        p1.estado = "vencido"
+        p1.save(update_fields=["fecha_limite", "estado"])
+
+        m2 = crear_material(codigo_material="VENC-02", tier_minimo_requerido="estandar")
+        with self.assertRaises(PrestamoError) as ctx:
+            self._entregar(self.prestatario_estandar, m2)
+
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertIn("préstamo vencido pendiente de devolución", ctx.exception.mensaje)
+
+    def test_devolucion_aplica_tope_semanal_de_reputacion(self):
+        m = crear_material(codigo_material="TOPE-01", tier_minimo_requerido="estandar")
+        m.bonificacion_tiempo = 20
+        m.save(update_fields=["bonificacion_tiempo"])
+
+        # Prestatario estándar tiene tope de 60 pts
+        # Simulemos que ya ganó 50 pts esta semana
+        from apps.usuarios.models import TransaccionReputacion
+        with patch(
+            "apps.prestamos.services.timezone.now",
+            return_value=_proxima_entrega_en_horario(),
+        ):
+            TransaccionReputacion.objects.create(
+                usuario=self.prestatario_estandar,
+                fecha=timezone.now(),
+                tipo="bonificacion_devolucion",
+                puntos_delta=50,
+                puntos_solicitados=50,
+            )
+
+            p = self._entregar(self.prestatario_estandar, m)
+            puntaje_antes = self.prestatario_estandar.reputacion_puntaje
+
+            dev = registrar_devolucion(
+                prestamo_id=p.id,
+                checklist_devolucion=[{"elemento": "Item", "estado": "sin_cambios", "observacion": ""}],
+                realizado_por=self.gestor,
+                fecha_devolucion=p.fecha_limite - timedelta(hours=1),
+            )
+
+        # La bonificación base era 20, pero solo le quedaban 10 para llegar a 60
+        self.assertEqual(dev.resultado["bonificacion_base"], 20)
+        self.assertEqual(dev.resultado["bonificacion"], 10)
+        self.assertTrue(dev.resultado["tope_semanal_alcanzado"])
+
+        self.prestatario_estandar.refresh_from_db()
+        self.assertEqual(self.prestatario_estandar.reputacion_puntaje, puntaje_antes + 10)
+
+    def test_devolucion_a_tiempo_con_dano_registra_tipo_sancion_y_no_bonificacion(self):
+        from apps.usuarios.models import TransaccionReputacion
+
+        material = crear_material(
+            codigo_material="AUD-DANO-01",
+            tier_minimo_requerido="estandar",
+            bonificacion_tiempo=10,
+            deduccion_dano_parcial=30,
+        )
+        prestamo = self._entregar(self.prestatario_estandar, material)
+
+        with (
+            patch.object(
+                FotoChecklist._meta.get_field("imagen"),
+                "storage",
+                _ALMACENAMIENTO_FOTOS_TEST,
+            ),
+            patch.object(
+                Devolucion._meta.get_field("reporte"),
+                "storage",
+                _ALMACENAMIENTO_FOTOS_TEST,
+            ),
+        ):
+            registrar_devolucion(
+                prestamo_id=prestamo.id,
+                checklist_devolucion=[{"elemento": "Item", "estado": "dano_parcial", "observacion": "Roto"}],
+                fotos_checklist=[crear_foto_checklist()],
+                realizado_por=self.gestor,
+                fecha_devolucion=prestamo.fecha_limite - timedelta(minutes=30),
+            )
+
+        tx = TransaccionReputacion.objects.filter(prestamo_id=prestamo.id).get()
+        self.assertEqual(tx.tipo, "sancion_dano_parcial")
+        self.assertEqual(tx.puntos_delta, -20)
+
+    def test_devolucion_en_tiempo_de_gracia_sin_dano_no_registra_sancion_tardanza(self):
+        from apps.usuarios.models import TransaccionReputacion
+
+        material = crear_material(codigo_material="AUD-GRACIA-01", tier_minimo_requerido="estandar")
+        prestamo = self._entregar(self.prestatario_estandar, material)
+
+        dev = registrar_devolucion(
+            prestamo_id=prestamo.id,
+            checklist_devolucion=[{"elemento": "Item", "estado": "sin_cambios", "observacion": ""}],
+            realizado_por=self.gestor,
+            fecha_devolucion=prestamo.fecha_limite + timedelta(minutes=15),
+        )
+
+        self.assertTrue(dev.resultado["en_tiempo_gracia"])
+        self.assertEqual(dev.resultado["puntos_delta"], 0)
+        self.assertFalse(TransaccionReputacion.objects.filter(prestamo_id=prestamo.id).exists())
+
+    def test_conversion_reserva_con_garantia_permite_reemplazar_un_solo_pdf(self):
+        from apps.reservas.models import Reserva
+
+        material = crear_material(
+            codigo_material="AUD-GAR-01",
+            tier_minimo_requerido="avanzado",
+            es_alto_valor=True,
+        )
+        instancia = material.instancias.get()
+        ahora = _proxima_entrega_en_horario()
+        reserva = Reserva.objects.create(
+            usuario=self.prestatario_avanzado,
+            material=material,
+            instancia=instancia,
+            fecha_inicio=ahora,
+            fecha_fin=ahora + timedelta(hours=2),
+            estado="reservada",
+            fecha_confirmacion=ahora,
+            fecha_limite_recojo=ahora + timedelta(minutes=30),
+            justificacion="Reserva con garantía completa",
+        )
+        instancia.estado = "reservado"
+        instancia.save(update_fields=["estado", "updated_at"])
+
+        with storage_garantias_temporal():
+            garantia_original = Garantia.objects.create(
+                reserva=reserva,
+                estado="registrada",
+                documento_identidad=crear_pdf("dni_original.pdf"),
+                compromiso_responsabilidad=crear_pdf("compromiso_original.pdf"),
+                fecha_registro=ahora,
+            )
+            doc_original = garantia_original.documento_identidad.name
+            comp_original = garantia_original.compromiso_responsabilidad.name
+            with patch("apps.prestamos.services.timezone.now", return_value=ahora + timedelta(minutes=5)):
+                prestamo = registrar_prestamo(
+                    dni_prestatario=self.prestatario_avanzado.dni,
+                    material_id=material.id,
+                    instancia_id=instancia.id,
+                    reserva_id=reserva.id,
+                    tiempo_prestamo_minutos=120,
+                    checklist_inicial=CHECKLIST,
+                    registrado_por=self.gestor,
+                    documento_identidad=crear_pdf("dni_reemplazo.pdf"),
+                )
+            prestamo.garantia.refresh_from_db()
+            self.assertNotEqual(prestamo.garantia.documento_identidad.name, doc_original)
+            self.assertEqual(prestamo.garantia.compromiso_responsabilidad.name, comp_original)
+
+    def test_busqueda_prestatarios_e_historial_ignora_tildes(self):
+        from apps.prestamos.services import buscar_prestatarios_por_dni
+
+        usuario_tilde = crear_usuario(
+            "josue.rodriguez@unsa.edu.pe",
+            "88990011",
+            nombre="Josué",
+            apellido="Rodríguez",
+        )
+        material = crear_material(codigo_material="AUD-TILDE-01", tier_minimo_requerido="estandar")
+        self._entregar(usuario_tilde, material)
+
+        encontrados = list(buscar_prestatarios_por_dni("josue rodriguez"))
+        self.assertEqual([u.dni for u in encontrados], ["88990011"])
+
+        historial = list(consultar_historial_prestamos(nombre="josue rodriguez"))
+        self.assertEqual(len(historial), 1)
+        self.assertEqual(historial[0].usuario_id, usuario_tilde.id)
+
+    def test_rechaza_segundo_prestamo_simultaneo_del_mismo_material_con_stock_disponible(self):
+        material = crear_material(
+            codigo_material="MAT-DUP-01",
+            tier_minimo_requerido="estandar",
+            stock=2,
+        )
+        instancias = list(material.instancias.order_by("codigo_ejemplar"))
+
+        prestamo = self._entregar(self.prestatario_estandar, material)
+        self.assertEqual(prestamo.instancia_id, instancias[0].id)
+
+        with self.assertRaises(PrestamoError) as ctx:
+            registrar_prestamo(
+                dni_prestatario=self.prestatario_estandar.dni,
+                material_id=material.id,
+                instancia_id=instancias[1].id,
+                tiempo_prestamo_dias=1,
+                checklist_inicial=[{"elemento": "Item", "observacion": ""}],
+                registrado_por=self.gestor,
+            )
+
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertEqual(ctx.exception.campo, "material_id")
+        self.assertIn("ya tiene un ejemplar en préstamo de este material", ctx.exception.mensaje)
+        instancias[1].refresh_from_db()
+        self.assertEqual(instancias[1].estado, "disponible")
+
+    def test_rechaza_prestamo_excepcional_duplicado_del_mismo_material(self):
+        material = crear_material(
+            codigo_material="MAT-DUP-EXC",
+            tier_minimo_requerido="avanzado",
+            stock=2,
+        )
+
+        self._entregar(self.prestatario_restringido, material, es_excepcion=True)
+
+        with self.assertRaises(PrestamoError) as ctx:
+            self._entregar(self.prestatario_restringido, material, es_excepcion=True)
+
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertEqual(ctx.exception.campo, "material_id")
+        self.assertIn("ya tiene un ejemplar en préstamo de este material", ctx.exception.mensaje)
+
+    def test_permite_otro_material_en_paralelo_y_mismo_material_tras_devolucion(self):
+        m1 = crear_material(codigo_material="MAT-DUP-02", tier_minimo_requerido="estandar", stock=2)
+        m2 = crear_material(codigo_material="MAT-DUP-03", tier_minimo_requerido="estandar", stock=1)
+
+        p1 = self._entregar(self.prestatario_estandar, m1)
+        p2 = self._entregar(self.prestatario_estandar, m2)
+        self.assertEqual(p2.material_id, m2.id)
+
+        registrar_devolucion(
+            prestamo_id=p1.id,
+            checklist_devolucion=[{"elemento": "Item", "estado": "sin_cambios", "observacion": ""}],
+            realizado_por=self.gestor,
+        )
+
+        p3 = self._entregar(self.prestatario_estandar, m1)
+        self.assertEqual(p3.material_id, m1.id)
+        self.assertEqual(p3.estado, "activo")
+
+    def test_rechaza_conversion_reserva_si_prestatario_aun_tiene_ejemplar_del_mismo_material(self):
+        from apps.reservas.models import Reserva
+
+        material = crear_material(
+            codigo_material="MAT-DUP-RES",
+            tier_minimo_requerido="avanzado",
+            stock=2,
+        )
+        instancias = list(material.instancias.order_by("codigo_ejemplar"))
+        ahora = _proxima_entrega_en_horario()
+
+        with patch("apps.prestamos.services.timezone.now", return_value=ahora):
+            registrar_prestamo(
+                dni_prestatario=self.prestatario_avanzado.dni,
+                material_id=material.id,
+                instancia_id=instancias[0].id,
+                tiempo_prestamo_minutos=120,
+                checklist_inicial=CHECKLIST,
+                registrado_por=self.gestor,
+            )
+
+            reserva = Reserva.objects.create(
+                usuario=self.prestatario_avanzado,
+                material=material,
+                instancia=instancias[1],
+                fecha_inicio=ahora,
+                fecha_fin=ahora + timedelta(hours=2),
+                estado="reservada",
+                fecha_confirmacion=ahora,
+                fecha_limite_recojo=ahora + timedelta(minutes=30),
+                justificacion="Segunda unidad del mismo material",
+            )
+            instancias[1].estado = "reservado"
+            instancias[1].save(update_fields=["estado", "updated_at"])
+
+            with self.assertRaises(PrestamoError) as ctx:
+                registrar_prestamo(
+                    dni_prestatario=self.prestatario_avanzado.dni,
+                    material_id=material.id,
+                    instancia_id=instancias[1].id,
+                    reserva_id=reserva.id,
+                    tiempo_prestamo_minutos=120,
+                    checklist_inicial=CHECKLIST,
+                    registrado_por=self.gestor,
+                )
+
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertEqual(ctx.exception.campo, "material_id")
+        reserva.refresh_from_db()
+        self.assertEqual(reserva.estado, "reservada")
+
+    def test_endpoint_elegibilidad_expone_materiales_prestados_y_api_bloquea_duplicado(self):
+        ahora = _proxima_entrega_en_horario()
+        material = crear_material(
+            codigo_material="MAT-DUP-API",
+            tier_minimo_requerido="estandar",
+            stock=2,
+        )
+        instancias = list(material.instancias.order_by("codigo_ejemplar"))
+
+        with (
+            patch("apps.prestamos.services.timezone.now", return_value=ahora),
+            patch.object(
+                FotoChecklist._meta.get_field("imagen"),
+                "storage",
+                _ALMACENAMIENTO_FOTOS_TEST,
+            ),
+        ):
+            cliente = APIClient()
+            sesion = cliente.session
+            sesion[CLAVE_SESION_USUARIO_ID] = self.gestor.id
+            sesion[CLAVE_SESION_ULTIMA_ACTIVIDAD] = ahora.isoformat()
+            sesion.save()
+
+            resp_antes = cliente.get(
+                f"/api/usuarios/elegibilidad-prestamo/?dni={self.prestatario_estandar.dni}"
+            )
+            self.assertEqual(resp_antes.status_code, 200)
+            self.assertEqual(resp_antes.json()["materiales_prestados_ids"], [])
+
+            prestamo = self._entregar(self.prestatario_estandar, material)
+
+            resp_activo = cliente.get(
+                f"/api/usuarios/elegibilidad-prestamo/?dni={self.prestatario_estandar.dni}"
+            )
+            self.assertEqual(resp_activo.status_code, 200)
+            self.assertEqual(resp_activo.json()["materiales_prestados_ids"], [str(material.id)])
+
+            resp_dup = cliente.post(
+                "/api/prestamos/",
+                data={
+                    "dni_prestatario": self.prestatario_estandar.dni,
+                    "material_id": str(material.id),
+                    "instancia_id": str(instancias[1].id),
+                    "tiempo_prestamo_minutos": 120,
+                    "fecha_fin": (ahora + timedelta(hours=2)).isoformat(),
+                    "checklist_inicial": json.dumps([{"elemento": "Carcasa", "observacion": ""}]),
+                    "foto_checklist_0": crear_foto_checklist(),
+                },
+                format="multipart",
+            )
+            self.assertEqual(resp_dup.status_code, 409, resp_dup.content)
+            self.assertIn("material_id", resp_dup.json())
+
+            registrar_devolucion(
+                prestamo_id=prestamo.id,
+                checklist_devolucion=[{"elemento": "Item", "estado": "sin_cambios", "observacion": ""}],
+                realizado_por=self.gestor,
+                fecha_devolucion=ahora + timedelta(hours=1),
+            )
+
+            resp_despues = cliente.get(
+                f"/api/usuarios/elegibilidad-prestamo/?dni={self.prestatario_estandar.dni}"
+            )
+            self.assertEqual(resp_despues.status_code, 200)
+            self.assertEqual(resp_despues.json()["materiales_prestados_ids"], [])
+
+
+class JustificacionTardanzaYBalancePuntosTestCase(TestCase):
+    """Pruebas de PRTCAD-254 (justificación/exoneración de retraso) y PRTCAD-255 (balance de puntos)."""
+
+    def setUp(self):
+        self.gestor = crear_usuario("gestor_prtcad254@unsa.edu.pe", "51000001", rol="gestor")
+        self.prestatario = crear_usuario(
+            "prest_prtcad254@unsa.edu.pe",
+            "51000002",
+            reputacion_tier="estandar",
+            reputacion_puntaje=50,
+        )
+        self.material = crear_material(
+            codigo_material="MAT-254-01",
+            tier_minimo_requerido="estandar",
+            bonificacion_tiempo=15,
+            deduccion_tardanza=10,
+            deduccion_dano_parcial=30,
+            deduccion_dano_total=60,
+        )
+
+    def _cliente_autenticado(self, usuario, ahora=None):
+        cliente = APIClient()
+        sesion = cliente.session
+        sesion[CLAVE_SESION_USUARIO_ID] = usuario.id
+        sesion[CLAVE_SESION_ULTIMA_ACTIVIDAD] = (ahora or timezone.now()).isoformat()
+        sesion.save()
+        return cliente
+
+    def _crear_prestamo(self, material=None):
+        mat = material or self.material
+        return registrar_prestamo(
+            dni_prestatario=self.prestatario.dni,
+            material_id=mat.id,
+            tiempo_prestamo_dias=1,
+            checklist_inicial=[{"elemento": "Equipo", "observacion": ""}],
+            registrado_por=self.gestor,
+        )
+
+    def test_devolucion_tardia_acepta_justificacion_opcional_sin_exonerar(self):
+        prestamo = self._crear_prestamo()
+        fecha_tardia = prestamo.fecha_limite + timedelta(days=1, hours=2)
+
+        devolucion = registrar_devolucion(
+            prestamo_id=prestamo.id,
+            checklist_devolucion=[{"elemento": "Equipo", "estado": "sin_cambios", "observacion": ""}],
+            realizado_por=self.gestor,
+            fecha_devolucion=fecha_tardia,
+            justificacion_tardanza="Retraso por tráfico en transporte público.",
+            tardanza_justificada=False,
+        )
+
+        self.assertEqual(devolucion.justificacion_tardanza, "Retraso por tráfico en transporte público.")
+        self.assertFalse(devolucion.tardanza_justificada)
+        self.assertEqual(devolucion.resultado["dias_tardanza"], 2)
+        self.assertEqual(devolucion.resultado["deduccion_tardanza"], 20)
+        self.assertEqual(devolucion.resultado["puntos_delta"], -20)
+        self.prestatario.refresh_from_db()
+        self.assertEqual(self.prestatario.reputacion_puntaje, 30)
+
+    def test_devolucion_tardia_con_exoneracion_anula_deduccion_sin_bonificacion(self):
+        from apps.usuarios.models import TransaccionReputacion
+
+        prestamo = self._crear_prestamo()
+        fecha_tardia = prestamo.fecha_limite + timedelta(days=1, hours=2)
+
+        devolucion = registrar_devolucion(
+            prestamo_id=prestamo.id,
+            checklist_devolucion=[{"elemento": "Equipo", "estado": "sin_cambios", "observacion": ""}],
+            realizado_por=self.gestor,
+            fecha_devolucion=fecha_tardia,
+            justificacion_tardanza="Descanso médico acreditado en secretaría.",
+            tardanza_justificada=True,
+        )
+
+        self.assertTrue(devolucion.tardanza_justificada)
+        self.assertEqual(devolucion.justificacion_tardanza, "Descanso médico acreditado en secretaría.")
+        self.assertEqual(devolucion.resultado["dias_tardanza"], 2)
+        self.assertEqual(devolucion.resultado["deduccion_tardanza_base"], 20)
+        self.assertEqual(devolucion.resultado["deduccion_tardanza"], 0)
+        self.assertEqual(devolucion.resultado["bonificacion"], 0)
+        self.assertEqual(devolucion.resultado["puntos_delta"], 0)
+        self.prestatario.refresh_from_db()
+        self.assertEqual(self.prestatario.reputacion_puntaje, 50)
+        self.assertFalse(TransaccionReputacion.objects.filter(prestamo_id=prestamo.id).exists())
+
+    def test_devolucion_tardia_exonerada_exige_motivo(self):
+        prestamo = self._crear_prestamo()
+        fecha_tardia = prestamo.fecha_limite + timedelta(hours=3)
+
+        with self.assertRaises(PrestamoError) as ctx:
+            registrar_devolucion(
+                prestamo_id=prestamo.id,
+                checklist_devolucion=[{"elemento": "Equipo", "estado": "sin_cambios", "observacion": ""}],
+                realizado_por=self.gestor,
+                fecha_devolucion=fecha_tardia,
+                justificacion_tardanza="   ",
+                tardanza_justificada=True,
+            )
+
+        self.assertEqual(ctx.exception.campo, "justificacion_tardanza")
+        self.assertIn("motivo del retraso", ctx.exception.mensaje)
+
+    def test_devolucion_tardia_exonerada_con_dano_aplica_solo_dano_y_genera_pdf(self):
+        prestamo = self._crear_prestamo()
+        fecha_tardia = prestamo.fecha_limite + timedelta(hours=4)
+
+        with (
+            patch.object(FotoChecklist._meta.get_field("imagen"), "storage", _ALMACENAMIENTO_FOTOS_TEST),
+            patch.object(Devolucion._meta.get_field("reporte"), "storage", _ALMACENAMIENTO_FOTOS_TEST),
+        ):
+            devolucion = registrar_devolucion(
+                prestamo_id=prestamo.id,
+                checklist_devolucion=[
+                    {"elemento": "Equipo", "estado": "dano_parcial", "observacion": "Carcasa rayada"}
+                ],
+                fotos_checklist=[crear_foto_checklist()],
+                realizado_por=self.gestor,
+                fecha_devolucion=fecha_tardia,
+                justificacion_tardanza="Cierre de campus por emergencia.",
+                tardanza_justificada=True,
+            )
+
+        self.assertEqual(devolucion.resultado["deduccion_tardanza"], 0)
+        self.assertEqual(devolucion.resultado["deduccion_dano"], 30)
+        self.assertEqual(devolucion.resultado["puntos_delta"], -30)
+        self.assertTrue(bool(devolucion.reporte))
+
+    def test_api_estimar_y_registrar_exoneracion_y_balance_puntos_en_tarjetas(self):
+        ahora = _proxima_entrega_en_horario()
+        material_2 = crear_material(
+            codigo_material="MAT-255-02",
+            tier_minimo_requerido="estandar",
+            bonificacion_tiempo=15,
+            deduccion_tardanza=10,
+        )
+
+        with patch("apps.prestamos.services.timezone.now", return_value=ahora):
+            prestamo_a_tiempo = self._crear_prestamo(self.material)
+            prestamo_tardio = self._crear_prestamo(material_2)
+
+            cliente_prest = self._cliente_autenticado(self.prestatario, ahora)
+            cliente_gestor = self._cliente_autenticado(self.gestor, ahora)
+
+            # Activos: balance_puntos debe ser None
+            mis_activos = cliente_prest.get("/api/prestamos/mis-prestamos/").json()
+            self.assertTrue(all(item["balance_puntos"] is None for item in mis_activos))
+
+            # Devolver el primero a tiempo (+15 pts)
+            registrar_devolucion(
+                prestamo_id=prestamo_a_tiempo.id,
+                checklist_devolucion=[{"elemento": "Equipo", "estado": "sin_cambios", "observacion": ""}],
+                realizado_por=self.gestor,
+                fecha_devolucion=ahora + timedelta(hours=2),
+            )
+
+        # Estimar el segundo con 1 día de tardanza y exoneración vía API
+        fecha_tardia = prestamo_tardio.fecha_limite + timedelta(hours=3)
+        with patch("apps.prestamos.services.timezone.now", return_value=fecha_tardia):
+            cliente_gestor = self._cliente_autenticado(self.gestor, fecha_tardia)
+            est = cliente_gestor.post(
+                f"/api/prestamos/{prestamo_tardio.id}/devolucion/estimar/",
+                data={
+                    "checklist": [{"elemento": "Equipo", "estado": "sin_cambios", "observacion": ""}],
+                    "justificacion_tardanza": "Autorizado por docente",
+                    "tardanza_justificada": True,
+                },
+                format="json",
+            )
+            self.assertEqual(est.status_code, 200, est.content)
+            self.assertEqual(est.json()["deduccion_tardanza"], 0)
+            self.assertEqual(est.json()["deduccion_tardanza_base"], 10)
+            self.assertTrue(est.json()["tardanza_justificada"])
+            self.assertEqual(est.json()["puntos_delta"], 0)
+
+            reg = cliente_gestor.post(
+                f"/api/prestamos/{prestamo_tardio.id}/devolucion/",
+                data={
+                    "checklist": json.dumps(
+                        [{"elemento": "Equipo", "estado": "sin_cambios", "observacion": ""}]
+                    ),
+                    "justificacion_tardanza": "Autorizado por docente",
+                    "tardanza_justificada": "true",
+                },
+                format="multipart",
+            )
+            self.assertEqual(reg.status_code, 201, reg.content)
+            self.assertEqual(reg.json()["puntos_delta"], 0)
+            self.assertTrue(reg.json()["tardanza_justificada"])
+
+            # Verificar balance_puntos en Mis Préstamos, Historial y Detalle (PRTCAD-255)
+            cliente_prest = self._cliente_autenticado(self.prestatario, fecha_tardia)
+            mis_lista = cliente_prest.get("/api/prestamos/mis-prestamos/").json()
+            por_id = {item["id"]: item for item in mis_lista}
+            self.assertEqual(por_id[prestamo_a_tiempo.id]["balance_puntos"], 15)
+            self.assertEqual(por_id[prestamo_tardio.id]["balance_puntos"], 0)
+
+            hist_lista = cliente_gestor.get("/api/prestamos/historial/").json()["results"]
+            hist_por_id = {item["id"]: item for item in hist_lista}
+            self.assertEqual(hist_por_id[prestamo_a_tiempo.id]["balance_puntos"], 15)
+            self.assertEqual(hist_por_id[prestamo_tardio.id]["balance_puntos"], 0)
+
+            detalle = cliente_gestor.get(f"/api/prestamos/{prestamo_tardio.id}/historial/").json()
+            self.assertEqual(detalle["balance_puntos"], 0)
+            self.assertTrue(detalle["tardanza_justificada"])
+            self.assertEqual(detalle["justificacion_tardanza"], "Autorizado por docente")
+            self.assertEqual(detalle["resultado_devolucion"]["deduccion_tardanza"], 0)
+
+
+class PrestamoDirectoReservaFuturaTestCase(TestCase):
+    """Pruebas de préstamo directo sobre ejemplares con reservas futuras y su devolución."""
+
+    def setUp(self):
+        self.gestor = crear_usuario("gestor_rf@unsa.edu.pe", "52000001", rol="gestor")
+        self.prestatario_reserva = crear_usuario(
+            "prest_rf_res@unsa.edu.pe",
+            "52000002",
+            reputacion_tier="estandar",
+            reputacion_puntaje=50,
+        )
+        self.prestatario_directo = crear_usuario(
+            "prest_rf_dir@unsa.edu.pe",
+            "52000003",
+            reputacion_tier="estandar",
+            reputacion_puntaje=50,
+        )
+        self.material = crear_material(
+            codigo_material="MAT-RF-01",
+            tier_minimo_requerido="estandar",
+            tiempo_maximo_prestamo=1440 * 3,
+        )
+        self.instancia = self.material.instancias.first()
+
+    def _crear_reserva_futura(self, inicio, fin):
+        from apps.reservas.models import Reserva
+
+        self.instancia.estado = "reservado"
+        self.instancia.save(update_fields=["estado"])
+        self.material.estado = "reservado"
+        self.material.save(update_fields=["estado"])
+        return Reserva.objects.create(
+            usuario=self.prestatario_reserva,
+            material=self.material,
+            instancia=self.instancia,
+            estado="reservada",
+            fecha_inicio=inicio,
+            fecha_fin=fin,
+            justificacion="Práctica futura",
+        )
+
+    def test_prestamo_directo_sin_choque_con_reserva_futura_y_devolucion_sin_dano_conserva_reservado(self):
+        ahora = timezone.now().replace(hour=10, minute=0, second=0, microsecond=0)
+        # Asegurar día laborable (lunes-viernes)
+        while ahora.weekday() >= 5:
+            ahora += timedelta(days=1)
+        reserva = self._crear_reserva_futura(
+            ahora + timedelta(days=1),
+            ahora + timedelta(days=1, hours=2),
+        )
+
+        with patch("apps.prestamos.services.timezone.now", return_value=ahora):
+            prestamo = registrar_prestamo(
+                dni_prestatario=self.prestatario_directo.dni,
+                material_id=self.material.id,
+                instancia_id=self.instancia.id,
+                tiempo_prestamo_minutos=120,
+                checklist_inicial=[{"elemento": "Equipo", "observacion": ""}],
+                registrado_por=self.gestor,
+            )
+
+        self.instancia.refresh_from_db()
+        self.assertEqual(self.instancia.estado, "prestado")
+
+        registrar_devolucion(
+            prestamo_id=prestamo.id,
+            checklist_devolucion=[{"elemento": "Equipo", "estado": "sin_cambios", "observacion": ""}],
+            realizado_por=self.gestor,
+            fecha_devolucion=ahora + timedelta(hours=1),
+        )
+        self.instancia.refresh_from_db()
+        reserva.refresh_from_db()
+        self.assertEqual(self.instancia.estado, "reservado")
+        self.assertEqual(reserva.estado, "reservada")
+
+    def test_prestamo_directo_con_choque_en_minutos_calendario_es_rechazado(self):
+        ahora = timezone.localtime(timezone.now()).replace(hour=15, minute=0, second=0, microsecond=0)
+        while ahora.weekday() >= 4:  # lunes-jueves para que mañana sea laborable
+            ahora += timedelta(days=1)
+        self._crear_reserva_futura(
+            ahora + timedelta(hours=18),  # 09:00 del día siguiente
+            ahora + timedelta(hours=20),
+        )
+
+        with patch("apps.prestamos.services.timezone.now", return_value=ahora):
+            with self.assertRaises(PrestamoError) as ctx:
+                registrar_prestamo(
+                    dni_prestatario=self.prestatario_directo.dni,
+                    material_id=self.material.id,
+                    instancia_id=self.instancia.id,
+                    tiempo_prestamo_minutos=180,
+                    fecha_fin=ahora + timedelta(hours=20),  # 11:00 del día siguiente
+                    checklist_inicial=[{"elemento": "Equipo", "observacion": ""}],
+                    registrado_por=self.gestor,
+                )
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertEqual(ctx.exception.campo, "tiempo_prestamo")
+
+    def test_devolucion_con_dano_pasa_a_mantenimiento_y_cancela_reservas_futuras(self):
+        import io
+        from PIL import Image
+
+        ahora = timezone.localtime(timezone.now()).replace(hour=10, minute=0, second=0, microsecond=0)
+        while ahora.weekday() >= 5:
+            ahora += timedelta(days=1)
+        reserva = self._crear_reserva_futura(
+            ahora + timedelta(days=2),
+            ahora + timedelta(days=2, hours=2),
+        )
+
+        buf = io.BytesIO()
+        Image.new("RGB", (4, 4), color=(200, 30, 30)).save(buf, format="PNG")
+        img_bytes = buf.getvalue()
+
+        with patch("apps.prestamos.services.timezone.now", return_value=ahora):
+            prestamo = registrar_prestamo(
+                dni_prestatario=self.prestatario_directo.dni,
+                material_id=self.material.id,
+                instancia_id=self.instancia.id,
+                tiempo_prestamo_minutos=120,
+                checklist_inicial=[{"elemento": "Equipo", "observacion": ""}],
+                fotos_checklist=[SimpleUploadedFile("inicial.png", img_bytes, content_type="image/png")],
+                registrado_por=self.gestor,
+            )
+
+        foto_dano = SimpleUploadedFile("dano.png", img_bytes, content_type="image/png")
+        with patch.object(
+            FotoChecklist._meta.get_field("imagen"),
+            "storage",
+            _ALMACENAMIENTO_FOTOS_TEST,
+        ):
+            registrar_devolucion(
+                prestamo_id=prestamo.id,
+                checklist_devolucion=[{"elemento": "Equipo", "estado": "dano_parcial", "observacion": "Fisura"}],
+                fotos_checklist=[foto_dano],
+                realizado_por=self.gestor,
+                fecha_devolucion=ahora + timedelta(hours=1),
+            )
+
+        self.instancia.refresh_from_db()
+        reserva.refresh_from_db()
+        self.assertEqual(self.instancia.estado, "en_mantenimiento")
+        self.assertEqual(reserva.estado, "cancelada")
+        self.assertTrue(reserva.aviso_cancelacion_pendiente)
+        self.assertIn("mantenimiento", reserva.motivo_cancelacion.lower())
+
+

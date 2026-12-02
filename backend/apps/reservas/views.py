@@ -1,9 +1,16 @@
+import unicodedata
+
+from django.core.paginator import Paginator
+from django.db.models import Prefetch, Q, prefetch_related_objects
 from django.http import FileResponse, HttpResponseRedirect
 from rest_framework import status
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.compartido.busqueda import expresion_texto_normalizado, normalizar_termino
+from apps.compartido.pagination import PaginacionEstandar
+from apps.inventario.models import Material
 from apps.reservas.permissions import (
     EsAdministradorReservas,
     EsGestorDeAlmacen,
@@ -11,12 +18,16 @@ from apps.reservas.permissions import (
     EsGestorOPrestatarioTitularReserva,
     EsPrestatarioAutenticado,
 )
+from apps.reservas.constants import ESTADOS_ACTIVOS
+from apps.reservas.models import Reserva
+from apps.usuarios.models import TransaccionReputacion
 from apps.reservas.serializers import (
     ColaMaterialSerializer,
     CrearDiaNoLaborableSerializer,
     CrearReservaExcepcionalSerializer,
     CrearReservaSerializer,
     DiaNoLaborableSerializer,
+    FiltroHistorialReservasSerializer,
     MotivoAccionReservaSerializer,
     ReservaDetalleSerializer,
 )
@@ -30,13 +41,20 @@ from apps.reservas.services import (
     consultar_reservas_confirmadas,
     crear_dia_no_laborable,
     eliminar_dia_no_laborable,
+    listar_avisos_cancelacion_usuario,
     listar_dias_no_laborables,
+    marcar_aviso_cancelacion_visto,
     obtener_reserva_confirmada_para_conversion,
     crear_reserva,
     crear_reserva_excepcional,
     obtener_documento_garantia_reserva,
     rechazar_reserva,
 )
+
+
+def _normalizar_busqueda_material(valor):
+    texto = unicodedata.normalize("NFD", str(valor or ""))
+    return "".join(caracter for caracter in texto if unicodedata.category(caracter) != "Mn").casefold().strip()
 
 
 class CrearReservaView(APIView):
@@ -161,7 +179,113 @@ class MisReservasView(APIView):
 
     def get(self, request):
         reservas = consultar_mis_reservas(request.usuario_autenticado.id)
-        return Response(ReservaDetalleSerializer(reservas, many=True).data)
+        reservas_activas = reservas.filter(estado__in=ESTADOS_ACTIVOS).count()
+        nombre = request.query_params.get("nombre", "").strip()
+        filtro = request.query_params.get("filtro", "").strip()
+        if nombre:
+            reservas = reservas.annotate(
+                material_nombre_normalizado=expresion_texto_normalizado("material__nombre"),
+            )
+            for termino in nombre.split():
+                reservas = reservas.filter(
+                    material_nombre_normalizado__contains=normalizar_termino(termino)
+                )
+        if filtro == "activas":
+            reservas = reservas.filter(estado__in=ESTADOS_ACTIVOS)
+        elif filtro == "en_espera":
+            reservas = reservas.filter(estado="en_espera")
+        elif filtro == "reservada":
+            reservas = reservas.filter(estado="reservada")
+        elif filtro == "cerradas":
+            reservas = reservas.exclude(estado__in=ESTADOS_ACTIVOS)
+
+        usa_paginacion = any(
+            parametro in request.query_params
+            for parametro in ("page", "page_size", "nombre", "filtro")
+        )
+        if not usa_paginacion:
+            return Response(ReservaDetalleSerializer(reservas, many=True).data)
+
+        paginador = PaginacionEstandar()
+        pagina = paginador.paginate_queryset(reservas, request, view=self)
+        datos = ReservaDetalleSerializer(pagina, many=True).data
+        respuesta = paginador.get_paginated_response(datos)
+        respuesta.data["reservas_activas"] = reservas_activas
+        return respuesta
+
+
+class HistorialReservasView(APIView):
+    """Historial completo de reservas para gestión de almacén."""
+
+    permission_classes = [EsGestorOAdministrador]
+
+    def get(self, request):
+        filtro = FiltroHistorialReservasSerializer(data=request.query_params)
+        filtro.is_valid(raise_exception=True)
+        datos = filtro.validated_data
+
+        reservas = Reserva.objects.select_related(
+            "usuario", "usuario__rol", "material", "instancia", "prestamo"
+        ).order_by("-fecha_solicitud", "-created_at")
+
+        estado = datos.get("estado", "todos")
+        if estado != "todos":
+            reservas = reservas.filter(estado=estado)
+        dni = datos.get("dni", "").strip()
+        if dni:
+            reservas = reservas.filter(usuario__dni__icontains=dni)
+        nombre = datos.get("nombre", "").strip()
+        if nombre:
+            reservas = reservas.annotate(
+                usuario_nombre_normalizado=expresion_texto_normalizado("usuario__nombre"),
+                usuario_apellido_normalizado=expresion_texto_normalizado("usuario__apellido"),
+            )
+            for termino in nombre.split():
+                termino_norm = normalizar_termino(termino)
+                reservas = reservas.filter(
+                    Q(usuario_nombre_normalizado__contains=termino_norm)
+                    | Q(usuario_apellido_normalizado__contains=termino_norm)
+                )
+        material = datos.get("material", "").strip()
+        if material:
+            termino_material = _normalizar_busqueda_material(material)
+            material_ids = [
+                material_id
+                for material_id, nombre_material, codigo_material in Material.objects.values_list(
+                    "id", "nombre", "codigo_material"
+                )
+                if termino_material in _normalizar_busqueda_material(nombre_material)
+                or termino_material in _normalizar_busqueda_material(codigo_material)
+            ]
+            reservas = reservas.filter(material_id__in=material_ids)
+        if datos.get("recojo_desde"):
+            reservas = reservas.filter(fecha_inicio__date__gte=datos["recojo_desde"])
+        if datos.get("recojo_hasta"):
+            reservas = reservas.filter(fecha_inicio__date__lte=datos["recojo_hasta"])
+
+        paginador = PaginacionEstandar()
+        pagina = paginador.paginate_queryset(reservas, request, view=self)
+        if pagina:
+            ids_reserva = [str(reserva.pk) for reserva in pagina]
+            prefetch_related_objects(
+                pagina,
+                Prefetch(
+                    "usuario__transacciones_reputacion",
+                    queryset=TransaccionReputacion.objects.filter(
+                        tipo="sancion_reserva_vencida",
+                        puntos_delta__lt=0,
+                        reserva_id__in=ids_reserva,
+                    ),
+                    to_attr="penalizaciones_reserva_historial",
+                ),
+            )
+        return paginador.get_paginated_response(
+            ReservaDetalleSerializer(
+                pagina,
+                many=True,
+                context={"incluir_penalizacion_reserva": True},
+            ).data
+        )
 
 
 class ColaMaterialView(APIView):
@@ -169,19 +293,87 @@ class ColaMaterialView(APIView):
 
     permission_classes = [EsGestorOAdministrador]
 
+    @staticmethod
+    def _filtrar_por_prestatario(queryset, request):
+        dni = request.query_params.get("dni", "").strip()
+        nombre = request.query_params.get("nombre", "").strip()
+        if dni:
+            queryset = queryset.filter(usuario__dni__icontains=dni)
+        if nombre:
+            queryset = queryset.annotate(
+                usuario_nombre_normalizado=expresion_texto_normalizado("usuario__nombre"),
+                usuario_apellido_normalizado=expresion_texto_normalizado("usuario__apellido"),
+            )
+            for termino in nombre.split():
+                termino_norm = normalizar_termino(termino)
+                queryset = queryset.filter(
+                    Q(usuario_nombre_normalizado__contains=termino_norm)
+                    | Q(usuario_apellido_normalizado__contains=termino_norm)
+                )
+        return queryset
+
+    @staticmethod
+    def _paginar(queryset, request, parametro_pagina):
+        try:
+            tamano = int(request.query_params.get("page_size", 12))
+        except (TypeError, ValueError):
+            tamano = 12
+        tamano = min(max(tamano, 1), 100)
+        paginador = Paginator(queryset, tamano)
+        pagina = paginador.get_page(request.query_params.get(parametro_pagina, 1))
+        return list(pagina.object_list), {
+            "count": paginador.count,
+            "page": pagina.number,
+            "pages": paginador.num_pages,
+            "page_size": tamano,
+        }
+
     def get(self, request, material_id=None):
+        paginada = any(
+            parametro in request.query_params
+            for parametro in ("page_excepciones", "page_confirmadas")
+        )
         try:
             if material_id:
-                cola = consultar_cola_material(material_id)
+                cola = consultar_cola_material(
+                    material_id,
+                    paginar=paginada,
+                    incluir_cola_normal=not paginada,
+                )
             else:
-                cola = consultar_cola_general()
+                cola = consultar_cola_general(
+                    paginar=paginada,
+                    incluir_cola_normal=not paginada,
+                )
         except ReservaError as error:
             return Response(
                 {error.campo: [error.mensaje]},
                 status=error.status_code,
             )
 
-        return Response(ColaMaterialSerializer(cola).data)
+        metadatos = {}
+        if paginada:
+            cola["en_espera_excepciones"] = self._filtrar_por_prestatario(
+                cola["en_espera_excepciones"], request
+            )
+            cola["reservas_confirmadas"] = self._filtrar_por_prestatario(
+                cola["reservas_confirmadas"], request
+            )
+            cola["en_espera_excepciones"], metadatos["excepciones"] = self._paginar(
+                cola["en_espera_excepciones"], request, "page_excepciones"
+            )
+            cola["reservas_confirmadas"], metadatos["confirmadas"] = self._paginar(
+                cola["reservas_confirmadas"], request, "page_confirmadas"
+            )
+            for reserva in cola["en_espera_excepciones"]:
+                reserva.posicion_cola = None
+            cola["en_espera"] = []
+            cola["en_espera_normales"] = []
+
+        respuesta = ColaMaterialSerializer(cola).data
+        if paginada:
+            respuesta["paginacion"] = metadatos
+        return Response(respuesta)
 
 
 class ReservasConfirmadasView(APIView):
@@ -325,7 +517,7 @@ class DiasNoLaborablesListCreateView(APIView):
         serializer = CrearDiaNoLaborableSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
-            registro, reservas_afectadas = crear_dia_no_laborable(
+            registro, reservas_canceladas, detalle_canceladas = crear_dia_no_laborable(
                 fecha=serializer.validated_data["fecha"],
                 motivo=serializer.validated_data["motivo"],
                 creado_por=request.usuario_autenticado,
@@ -334,8 +526,39 @@ class DiasNoLaborablesListCreateView(APIView):
             return Response({error.campo: [error.mensaje]}, status=error.status_code)
 
         datos = dict(DiaNoLaborableSerializer(registro).data)
-        datos["reservas_afectadas"] = reservas_afectadas
+        datos["reservas_afectadas"] = reservas_canceladas
+        datos["reservas_canceladas"] = reservas_canceladas
+        datos["detalle_reservas_canceladas"] = detalle_canceladas
         return Response(datos, status=status.HTTP_201_CREATED)
+
+
+class AvisosCancelacionUsuarioView(APIView):
+    """Lista los avisos pendientes de reservas canceladas por días no laborables del prestatario."""
+
+    permission_classes = [EsPrestatarioAutenticado]
+
+    def get(self, request):
+        avisos = listar_avisos_cancelacion_usuario(request.usuario_autenticado.id)
+        return Response(
+            ReservaDetalleSerializer(avisos, many=True).data,
+            status=status.HTTP_200_OK,
+        )
+
+
+class MarcarAvisoCancelacionVistoView(APIView):
+    """Marca como visto el aviso de cancelación automática de una reserva propia."""
+
+    permission_classes = [EsPrestatarioAutenticado]
+
+    def post(self, request, id):
+        try:
+            marcar_aviso_cancelacion_visto(
+                reserva_id=id,
+                usuario_id=request.usuario_autenticado.id,
+            )
+        except ReservaError as error:
+            return Response({error.campo: [error.mensaje]}, status=error.status_code)
+        return Response({"ok": True}, status=status.HTTP_200_OK)
 
 
 class DiaNoLaborableDetailView(APIView):

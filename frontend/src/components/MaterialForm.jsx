@@ -1,4 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  Award,
+  FileText,
+  Image as ImageIcon,
+  Layers,
+  Package,
+  PackagePlus,
+  ShieldCheck,
+  SlidersHorizontal,
+} from 'lucide-react'
 
 import { api, ErrorApi } from '../api/client'
 import {
@@ -9,9 +21,11 @@ import {
 } from '../validaciones'
 import {
   ETIQUETAS_ESTADO,
+  ETIQUETAS_TIER,
   OPCIONES_TIER,
   OPCIONES_TIPO,
   UMBRAL_PRECIO_ALTO_VALOR,
+  UMBRAL_PRECIO_TIER_RESTRINGIDO,
 } from '../constantes/catalogo'
 import {
   DURACION_MAXIMA_MATERIAL_MINUTOS,
@@ -36,6 +50,18 @@ import {
   validarCostoMaterial,
   validarCostosMaterial,
 } from '../inventario/validacionCostosMaterial'
+import {
+  CAMPOS_PUNTOS_REPUTACION,
+  RANGOS_PRECIO_PUNTOS,
+  calcularPuntosSugeridosPorPrecio,
+  coincidenPuntosConSugerencia,
+  formatearRangoPrecio,
+  obtenerRangoPrecio,
+} from '../inventario/puntosPorPrecio'
+import {
+  requiereConfirmacionTier,
+  tierSugeridoPorPrecio,
+} from '../inventario/tierPorPrecio'
 import Campo from './ui/Campo'
 import Boton from './ui/Boton'
 import Tarjeta from './ui/Tarjeta'
@@ -43,35 +69,14 @@ import ErrorAlerta from './ui/ErrorAlerta'
 import AgregarEjemplaresMaterial from './AgregarEjemplaresMaterial'
 import EditorInstanciasMaterial from './EditorInstanciasMaterial'
 
-// Parámetros de reputación en puntos: si se blanks, el backend aplica los
-// valores por defecto configurados (HU04 criterio 3).
+// Parámetros de reputación en puntos: se sugieren a partir del rango de precio
+// del material (PRTCAD-233) y siguen siendo editables manualmente (HU04 criterio 3).
 const CAMPOS_PUNTOS = [
   { campo: 'bonificacion_tiempo', etiqueta: 'Bonificación por tiempo' },
   { campo: 'deduccion_tardanza', etiqueta: 'Deducción por tardanza' },
   { campo: 'deduccion_dano_parcial', etiqueta: 'Deducción por daño parcial' },
   { campo: 'deduccion_dano_total', etiqueta: 'Deducción por daño total' },
 ]
-
-const DEFAULTS_REPUTACION_POR_TIER = {
-  avanzado: {
-    bonificacion_tiempo: '20',
-    deduccion_tardanza: '5',
-    deduccion_dano_parcial: '20',
-    deduccion_dano_total: '40',
-  },
-  estandar: {
-    bonificacion_tiempo: '15',
-    deduccion_tardanza: '10',
-    deduccion_dano_parcial: '30',
-    deduccion_dano_total: '60',
-  },
-  restringido: {
-    bonificacion_tiempo: '10',
-    deduccion_tardanza: '15',
-    deduccion_dano_parcial: '40',
-    deduccion_dano_total: '80',
-  },
-}
 
 const OPCIONES_ESTADO_INICIAL_EJEMPLAR = [
   { valor: 'disponible', etiqueta: 'Disponible' },
@@ -82,7 +87,7 @@ const ETIQUETAS_CAMPOS_ERROR = {
   codigo_material: 'Código de Material',
   codigo_ejemplar: 'Código de Ejemplar',
   tipo: 'Tipo',
-  stock: 'Cantidad de ejemplares',
+  stock: 'Stock',
   estado: 'Estado',
   estado_inicial_ejemplares: 'Estado',
   tiempo_maximo_prestamo: 'Tiempo máximo de préstamo',
@@ -238,11 +243,15 @@ function validar(datos) {
   return errores
 }
 
-function EncabezadoSeccion({ children }) {
+function EncabezadoSeccion({ children, subtitulo = '', icono: Icono = null }) {
   return (
-    <h4 className="mt-2 border-b border-borde pb-2 text-sm font-bold uppercase tracking-wide text-texto-suave">
-      {children}
-    </h4>
+    <div className="border-b border-borde pb-2.5">
+      <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-acento-700 dark:text-acento-300">
+        {Icono && <Icono aria-hidden="true" className="size-4 shrink-0" />}
+        <span>{children}</span>
+      </h4>
+      {subtitulo && <p className="mt-1 text-xs text-texto-suave">{subtitulo}</p>}
+    </div>
   )
 }
 
@@ -257,12 +266,16 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
   const [alcanceEdicion, setAlcanceEdicion] = useState(null)
   const contadorIds = useRef(0)
   const urlsTemporales = useRef(new Set())
-  const tierPrevioAAltoValor = useRef(null)
   const enviandoRef = useRef(false)
   const [datos, setDatos] = useState(() => crearDatosIniciales(material))
   const [reposicionVinculadaAlPrecio, setReposicionVinculadaAlPrecio] = useState(() =>
     !material || material.costo_reposicion == null || Number(material.costo_reposicion) === Number(material.precio),
   )
+  const [puntosVinculadosAlPrecio, setPuntosVinculadosAlPrecio] = useState(() => {
+    if (!material) return true
+    const sugerenciaInicial = calcularPuntosSugeridosPorPrecio(material.precio)
+    return coincidenPuntosConSugerencia(material, sugerenciaInicial)
+  })
   const [ejemplares, setEjemplares] = useState(() =>
     material ? [] : crearEjemplares(1, () => `ejemplar-${++contadorIds.current}`),
   )
@@ -274,6 +287,7 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
   const [mostrarErroresEmergente, setMostrarErroresEmergente] = useState(false)
   const [estadoGeneralModificado, setEstadoGeneralModificado] = useState(false)
   const [estadoPendienteConfirmacion, setEstadoPendienteConfirmacion] = useState(null)
+  const [tierPendienteConfirmacion, setTierPendienteConfirmacion] = useState(null)
 
   useEffect(() => () => {
     urlsTemporales.current.forEach((url) => URL.revokeObjectURL(url))
@@ -337,25 +351,57 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
       ...previos,
       stock: cantidadValida
         ? ''
-        : `Ingresa un número entero entre 2 y ${MAXIMO_EJEMPLARES_REGISTRO}.`,
+        : `El stock debe ser un número entero entre 2 y ${MAXIMO_EJEMPLARES_REGISTRO}.`,
     }))
 
     if (cantidadValida) redimensionarFilas(cantidad)
   }
 
+  const rangoPrecioActual = obtenerRangoPrecio(datos.precio)
+  const tierSugeridoActual = tierSugeridoPorPrecio(datos.precio)
+  const puntosSugeridosActuales = calcularPuntosSugeridosPorPrecio(datos.precio)
+  const puntosCoincidenConPrecio = coincidenPuntosConSugerencia(datos, puntosSugeridosActuales)
+
+  function aplicarPuntosSugeridos() {
+    if (!puntosSugeridosActuales) return
+    setDatos((previos) => ({
+      ...previos,
+      ...puntosSugeridosActuales,
+    }))
+    setErrores((previos) => ({
+      ...previos,
+      bonificacion_tiempo: '',
+      deduccion_tardanza: '',
+      deduccion_dano_parcial: '',
+      deduccion_dano_total: '',
+    }))
+    setPuntosVinculadosAlPrecio(true)
+  }
+
+  function aplicarTier(valor) {
+    setDatos((previos) => {
+      const defaultTiempoTier =
+        TIEMPO_MAXIMO_DEFAULT_POR_TIER[valor] || TIEMPO_MAXIMO_DEFAULT_POR_TIER.estandar
+      return {
+        ...previos,
+        tier_minimo_requerido: valor,
+        ...(!previos.tiempo_maximo_personalizado
+          ? {
+            tiempo_maximo_dias: String(Math.floor(defaultTiempoTier.minutos / 1440)),
+            tiempo_maximo_horas: String(Math.floor((defaultTiempoTier.minutos % 1440) / 60)),
+            tiempo_maximo_minutos: String(defaultTiempoTier.minutos % 60),
+            tiempo_maximo_personalizado: false,
+          }
+          : {}),
+      }
+    })
+  }
+
   function actualizar(campo, valor) {
     if (campo === 'precio') {
-      const antesEsAltoValor = Number(datos.precio) > UMBRAL_PRECIO_ALTO_VALOR
-      const ahoraEsAltoValor = Number(valor) > UMBRAL_PRECIO_ALTO_VALOR
-      if (!antesEsAltoValor && ahoraEsAltoValor) {
-        tierPrevioAAltoValor.current = datos.tier_minimo_requerido
-      }
-      const tierAutomatico = ahoraEsAltoValor
-        ? 'avanzado'
-        : antesEsAltoValor
-          ? (tierPrevioAAltoValor.current || 'estandar')
-          : datos.tier_minimo_requerido
-      if (antesEsAltoValor && !ahoraEsAltoValor) tierPrevioAAltoValor.current = null
+      const tierAutomatico = tierSugeridoPorPrecio(valor) || datos.tier_minimo_requerido
+      setTierPendienteConfirmacion(null)
+      const sugeridosPrecio = calcularPuntosSugeridosPorPrecio(valor)
       if (reposicionVinculadaAlPrecio) {
         setErrores((previos) => ({
           ...previos,
@@ -370,9 +416,7 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
           ...previos,
           precio: valor,
           tier_minimo_requerido: tierAutomatico,
-          ...(cambioTier && DEFAULTS_REPUTACION_POR_TIER[tierAutomatico]
-            ? DEFAULTS_REPUTACION_POR_TIER[tierAutomatico]
-            : {}),
+          ...(puntosVinculadosAlPrecio && sugeridosPrecio ? sugeridosPrecio : {}),
           ...(cambioTier && !previos.tiempo_maximo_personalizado
             ? {
               tiempo_maximo_dias: String(Math.floor(defaultTiempoTier.minutos / 1440)),
@@ -386,6 +430,9 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
       })
       return
     }
+    if (CAMPOS_PUNTOS_REPUTACION.includes(campo)) {
+      setPuntosVinculadosAlPrecio(false)
+    }
     if (campo === 'costo_reposicion') {
       setReposicionVinculadaAlPrecio(false)
     }
@@ -395,24 +442,12 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
         [campo]: validarCostoMaterial(valor),
       }))
     }
-    if (campo === 'tier_minimo_requerido' && DEFAULTS_REPUTACION_POR_TIER[valor]) {
-      setDatos((previos) => {
-        const defaultTiempoTier =
-          TIEMPO_MAXIMO_DEFAULT_POR_TIER[valor] || TIEMPO_MAXIMO_DEFAULT_POR_TIER.estandar
-        return {
-          ...previos,
-          tier_minimo_requerido: valor,
-          ...DEFAULTS_REPUTACION_POR_TIER[valor],
-          ...(!previos.tiempo_maximo_personalizado
-            ? {
-              tiempo_maximo_dias: String(Math.floor(defaultTiempoTier.minutos / 1440)),
-              tiempo_maximo_horas: String(Math.floor((defaultTiempoTier.minutos % 1440) / 60)),
-              tiempo_maximo_minutos: String(defaultTiempoTier.minutos % 60),
-              tiempo_maximo_personalizado: false,
-            }
-            : {}),
-        }
-      })
+    if (campo === 'tier_minimo_requerido') {
+      if (requiereConfirmacionTier(datos.precio, valor)) {
+        setTierPendienteConfirmacion(valor)
+        return
+      }
+      aplicarTier(valor)
       return
     }
     if (!esEdicion && datos.modo === 'detalle' && campo === 'estado') {
@@ -615,7 +650,7 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
         || cantidad < 2
         || cantidad > MAXIMO_EJEMPLARES_REGISTRO
         || cantidad !== ejemplares.length) {
-        erroresFormulario.stock = `Ingresa un número entero entre 2 y ${MAXIMO_EJEMPLARES_REGISTRO}.`
+        erroresFormulario.stock = `El stock debe ser un número entero entre 2 y ${MAXIMO_EJEMPLARES_REGISTRO}.`
       }
       const erroresCodigo = datos.modo === 'detalle' ? validarCodigosDuplicados(ejemplares) : []
       if (datos.modo === 'detalle') {
@@ -714,23 +749,48 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
   ]
 
   if (esEdicion && alcanceEdicion === 'agregar') {
+    const cantidadActual = material.instancias?.length || material.stock || 0
+    const codigoMaterial = material.codigo_material || material.codigo_inventario || ''
     return (
-      <section>
-        <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="text-lg font-bold text-texto">
-              Añadir nueva existencia: {material.nombre}
-            </h3>
-            <p className="mt-1 text-sm text-texto-suave">
-              Registra nuevos ejemplares físicos para este material del catálogo.
-            </p>
+      <section aria-labelledby="titulo-agregar-existencia" className="space-y-5">
+        <header className="rounded-2xl border border-borde bg-gradient-to-r from-superficie via-superficie to-acento-50 p-5 shadow-sm sm:p-6 dark:to-superficie-alta">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+            <div className="flex items-start gap-3.5">
+              <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-marca-600/15 text-marca-700 dark:bg-marca-500/15 dark:text-marca-300">
+                <PackagePlus aria-hidden="true" className="size-5" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-bold uppercase tracking-wider text-acento-700 dark:text-acento-300">
+                  Añadir nueva existencia
+                </p>
+                <h3 id="titulo-agregar-existencia" className="mt-0.5 text-xl font-bold text-texto">
+                  {material.nombre}
+                </h3>
+                <p className="mt-1 text-sm text-texto-suave">
+                  Registra nuevos ejemplares físicos (de 1 a 50). Cada código debe ser único.
+                </p>
+                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  {codigoMaterial && (
+                    <span className="inline-flex items-center rounded-md border border-borde bg-fondo px-2.5 py-0.5 font-mono text-xs font-semibold text-texto-suave">
+                      {codigoMaterial}
+                    </span>
+                  )}
+                  <span className="inline-flex items-center rounded-full bg-superficie-alta px-2.5 py-0.5 text-xs font-semibold text-texto">
+                    Stock actual: {cantidadActual} ejemplar{cantidadActual === 1 ? '' : 'es'}
+                  </span>
+                </div>
+              </div>
+            </div>
+            <div className="shrink-0">
+              <Boton tipo="button" variante="secundario" icono={ArrowLeft} onClick={() => setAlcanceEdicion(null)}>
+                Cambiar alcance
+              </Boton>
+            </div>
           </div>
-          <Boton tipo="button" variante="fantasma" onClick={() => setAlcanceEdicion(null)}>
-            Cambiar alcance
-          </Boton>
         </header>
         <AgregarEjemplaresMaterial
           material={material}
+          ocultarEncabezado
           onGuardado={onGuardado}
           onCancelar={() => setAlcanceEdicion(null)}
         />
@@ -751,30 +811,126 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
   }
 
   if (esEdicion && !alcanceEdicion) {
-    const cantidad = material.instancias?.length || material.stock
+    const cantidad = material.instancias?.length || material.stock || 0
+    const codigoMaterial = material.codigo_material || material.codigo_inventario || ''
+    const tieneDisponibles = material.unidades_disponibles !== undefined && material.unidades_disponibles !== null
+    const disponibles = Number(material.unidades_disponibles) || 0
+    const opcionesAlcance = [
+      {
+        id: 'general',
+        etiqueta: 'Datos generales',
+        descripcion: 'Modifica nombre, descripción, precio, tier, puntos de reputación, plazo máximo y ficha técnica.',
+        icono: FileText,
+        tonoIcono: 'bg-marca-600/15 text-marca-700 dark:bg-marca-500/15 dark:text-marca-300',
+      },
+      {
+        id: 'instancia',
+        etiqueta: 'Elegir un ejemplar',
+        descripcion: 'Edita de forma individual el estado, número de serie, color, ubicación, foto u observaciones.',
+        icono: Package,
+        tonoIcono: 'bg-acento-600/15 text-acento-700 dark:bg-acento-500/15 dark:text-acento-300',
+      },
+      {
+        id: 'todas',
+        etiqueta: 'Aplicar campos a todos',
+        descripcion: `Actualiza color, ubicación u observaciones en ${cantidad === 1 ? 'el ejemplar actual' : `los ${cantidad} ejemplares`} sin perder datos individuales.`,
+        icono: Layers,
+        tonoIcono: 'bg-acento-600/15 text-acento-700 dark:bg-acento-500/15 dark:text-acento-300',
+      },
+      {
+        id: 'agregar',
+        etiqueta: 'Añadir nueva existencia',
+        descripcion: 'Registra uno o más ejemplares físicos nuevos para ampliar el stock de este material.',
+        icono: PackagePlus,
+        tonoIcono: 'bg-marca-600/15 text-marca-700 dark:bg-marca-500/15 dark:text-marca-300',
+      },
+    ]
+
     return (
-      <section>
-        <header className="mb-5">
-          <h3 className="text-lg font-bold text-texto">Editar material: {material.nombre}</h3>
-          <p className="mt-1 text-sm text-texto-suave">Elige qué información quieres modificar. El material tiene {cantidad} ejemplar{cantidad === 1 ? '' : 'es'}.</p>
+      <section aria-labelledby="titulo-alcance-edicion-material" className="space-y-5">
+        <header className="rounded-2xl border border-borde bg-gradient-to-r from-superficie via-superficie to-acento-50 p-5 shadow-sm sm:p-6 dark:to-superficie-alta">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+            <div className="flex items-start gap-4">
+              {material.foto ? (
+                <img
+                  src={material.foto}
+                  alt={`Foto de ${material.nombre}`}
+                  className="size-14 shrink-0 rounded-xl border border-borde object-cover shadow-xs"
+                  width="56"
+                  height="56"
+                />
+              ) : (
+                <span className="flex size-14 shrink-0 items-center justify-center rounded-xl bg-marca-600/15 text-marca-700 dark:bg-marca-500/15 dark:text-marca-300">
+                  <Package aria-hidden="true" className="size-6" />
+                </span>
+              )}
+              <div className="min-w-0">
+                <p className="text-xs font-bold uppercase tracking-wider text-acento-700 dark:text-acento-300">
+                  Edición de material
+                </p>
+                <h3 id="titulo-alcance-edicion-material" className="mt-0.5 text-xl font-bold text-texto">
+                  Editar material: {material.nombre}
+                </h3>
+                <p className="mt-1 text-sm text-texto-suave">
+                  Elige qué información quieres modificar.
+                </p>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  {codigoMaterial && (
+                    <span className="inline-flex items-center rounded-md border border-borde bg-fondo px-2.5 py-0.5 font-mono text-xs font-semibold text-texto-suave">
+                      {codigoMaterial}
+                    </span>
+                  )}
+                  <span className="inline-flex items-center rounded-full bg-superficie-alta px-2.5 py-0.5 text-xs font-semibold text-texto">
+                    {cantidad} ejemplar{cantidad === 1 ? '' : 'es'}
+                  </span>
+                  {tieneDisponibles && (
+                    <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${disponibles > 0
+                      ? 'bg-marca-100 text-marca-800 dark:bg-marca-500/15 dark:text-marca-300'
+                      : 'bg-amber-100 text-amber-900 dark:bg-amber-500/15 dark:text-amber-300'
+                    }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`size-1.5 rounded-full ${disponibles > 0 ? 'bg-marca-600 dark:bg-marca-400' : 'bg-amber-600 dark:bg-amber-400'}`}
+                      />
+                      {disponibles} disponible{disponibles === 1 ? '' : 's'}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+            <div className="shrink-0">
+              <Boton tipo="button" variante="secundario" icono={ArrowLeft} onClick={onCancelar}>
+                Cancelar
+              </Boton>
+            </div>
+          </div>
         </header>
-        <Tarjeta className="grid gap-3 p-6 sm:grid-cols-2">
-          <Boton tipo="button" variante="secundario" onClick={() => setAlcanceEdicion('general')}>
-            Datos generales
-          </Boton>
-          <Boton tipo="button" variante="secundario" onClick={() => setAlcanceEdicion('instancia')}>
-            Elegir un ejemplar
-          </Boton>
-          <Boton tipo="button" variante="secundario" onClick={() => setAlcanceEdicion('todas')}>
-            Aplicar campos a todos
-          </Boton>
-          <Boton tipo="button" variante="secundario" onClick={() => setAlcanceEdicion('agregar')}>
-            Añadir nueva existencia
-          </Boton>
-          <Boton tipo="button" variante="fantasma" className="sm:col-span-2" onClick={onCancelar}>
-            Cancelar
-          </Boton>
-        </Tarjeta>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          {opcionesAlcance.map(({ id, etiqueta, descripcion, icono: Icono, tonoIcono }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setAlcanceEdicion(id)}
+              className="group flex min-h-32 w-full cursor-pointer items-start justify-between gap-4 rounded-2xl border border-borde bg-superficie p-5 text-left shadow-sm transition duration-200 hover:-translate-y-0.5 hover:border-acento-400 hover:bg-superficie-alta hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-acento-600"
+            >
+              <span className="flex items-start gap-3.5">
+                <span className={`flex size-11 shrink-0 items-center justify-center rounded-xl ${tonoIcono}`}>
+                  <Icono aria-hidden="true" className="size-5" />
+                </span>
+                <span className="block">
+                  <span className="block text-sm font-semibold text-texto">{etiqueta}</span>
+                  <span className="mt-1 block text-xs leading-relaxed text-texto-suave">{descripcion}</span>
+                </span>
+              </span>
+              <ArrowUpRight
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0 text-texto-suave transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-texto"
+              />
+            </button>
+          ))}
+        </div>
       </section>
     )
   }
@@ -792,23 +948,57 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
     cantidadEjemplares,
   )
 
+  const codigoMaterialActual = material?.codigo_material || material?.codigo_inventario || ''
+  const cantidadActual = material?.instancias?.length || material?.stock || 0
+
   return (
-    <section>
-      <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h3 className="text-lg font-bold text-texto">
-            {esEdicion ? `Editar material: ${material.nombre}` : 'Registrar material'}
-          </h3>
-          <p className="mt-1 text-xs text-texto-suave">
-            <span className="text-error" aria-hidden="true">*</span> Campos obligatorios.
-          </p>
-        </div>
-        {esEdicion && (
-          <Boton tipo="button" variante="fantasma" onClick={() => setAlcanceEdicion(null)}>
-            Cambiar alcance
-          </Boton>
-        )}
-      </header>
+    <section className="space-y-5">
+      {esEdicion ? (
+        <header className="rounded-2xl border border-borde bg-gradient-to-r from-superficie via-superficie to-acento-50 p-5 shadow-sm sm:p-6 dark:to-superficie-alta">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+            <div className="flex items-start gap-3.5">
+              <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-marca-600/15 text-marca-700 dark:bg-marca-500/15 dark:text-marca-300">
+                <FileText aria-hidden="true" className="size-5" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-bold uppercase tracking-wider text-acento-700 dark:text-acento-300">
+                  Datos generales
+                </p>
+                <h3 className="mt-0.5 text-xl font-bold text-texto">
+                  Editar material: {material.nombre}
+                </h3>
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-texto-suave">
+                  {codigoMaterialActual && (
+                    <span className="inline-flex items-center rounded-md border border-borde bg-fondo px-2.5 py-0.5 font-mono font-semibold text-texto-suave">
+                      {codigoMaterialActual}
+                    </span>
+                  )}
+                  <span className="inline-flex items-center rounded-full bg-superficie-alta px-2.5 py-0.5 font-semibold text-texto">
+                    {cantidadActual} ejemplar{cantidadActual === 1 ? '' : 'es'}
+                  </span>
+                  <span>
+                    <span className="text-error" aria-hidden="true">*</span> Campos obligatorios.
+                  </span>
+                </div>
+              </div>
+            </div>
+            <div className="shrink-0">
+              <Boton tipo="button" variante="secundario" icono={ArrowLeft} onClick={() => setAlcanceEdicion(null)}>
+                Cambiar alcance
+              </Boton>
+            </div>
+          </div>
+        </header>
+      ) : (
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-lg font-bold text-texto">Registrar material</h3>
+            <p className="mt-1 text-xs text-texto-suave">
+              <span className="text-error" aria-hidden="true">*</span> Campos obligatorios.
+            </p>
+          </div>
+        </header>
+      )}
 
       {mensajeExito && (
         <p className="mb-4 text-sm font-semibold text-marca-700 dark:text-marca-300" role="status">
@@ -851,7 +1041,7 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
                   Atención: {instanciasBloqueadas.length} ejemplar{instanciasBloqueadas.length === 1 ? '' : 'es'} en estado Prestado o Reservado no será{instanciasBloqueadas.length === 1 ? '' : 'n'} modificado{instanciasBloqueadas.length === 1 ? '' : 's'}
                 </p>
                 <p className="mt-1">
-                  Por regla de negocio, las instancias en estado <strong>Prestado</strong> o{' '}
+                  Por regla de negocio, los ejemplares en estado <strong>Prestado</strong> o{' '}
                   <strong>Reservado</strong> deben seguir su procedimiento correspondiente (registro de
                   devolución o gestión de reserva) para volver a estar en <strong>Disponible</strong>.
                 </p>
@@ -875,6 +1065,68 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
               </Boton>
               <Boton tipo="button" onClick={confirmarCambioEstadoGeneral}>
                 Sí, cambiar estado
+              </Boton>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {tierPendienteConfirmacion && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          onMouseDown={(evento) => {
+            if (evento.target === evento.currentTarget) setTierPendienteConfirmacion(null)
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirmar-tier-titulo"
+            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-borde bg-white p-6 shadow-xl dark:bg-superficie"
+          >
+            <h3 id="confirmar-tier-titulo" className="text-lg font-bold text-texto">
+              Confirmar cambio de Tier
+            </h3>
+            <p className="mt-2 text-sm text-texto">
+              El precio actual sugiere el Tier{' '}
+              <strong>{ETIQUETAS_TIER[tierSugeridoActual] || tierSugeridoActual}</strong>, pero elegiste{' '}
+              <strong>{ETIQUETAS_TIER[tierPendienteConfirmacion] || tierPendienteConfirmacion}</strong>.
+            </p>
+            <p className="mt-3 text-sm font-semibold text-texto">
+              Precio actual: S/ {Number(datos.precio).toLocaleString('es-PE', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}
+            </p>
+            <div className="mt-2 text-sm text-texto-suave">
+              <p className="font-medium text-texto">Rangos de Tier sugeridos por precio:</p>
+              <ul className="mt-1 list-inside list-disc space-y-1">
+                <li>Restringido: S/ 0.00 a S/ {UMBRAL_PRECIO_TIER_RESTRINGIDO.toFixed(2)}</li>
+                <li>
+                  Estándar: S/ {(UMBRAL_PRECIO_TIER_RESTRINGIDO + 0.01).toFixed(2)} a S/ {UMBRAL_PRECIO_ALTO_VALOR.toFixed(2)}
+                </li>
+                <li>Avanzado obligatorio y Alto valor: más de S/ {UMBRAL_PRECIO_ALTO_VALOR.toFixed(2)}</li>
+              </ul>
+            </div>
+            <p className="mt-2 text-sm text-texto-suave">
+              El Tier elegido se mantendrá hasta que cambies el precio del material.
+            </p>
+            <div className="mt-6 flex flex-wrap justify-end gap-2">
+              <Boton
+                tipo="button"
+                variante="secundario"
+                onClick={() => setTierPendienteConfirmacion(null)}
+              >
+                Cancelar
+              </Boton>
+              <Boton
+                tipo="button"
+                onClick={() => {
+                  aplicarTier(tierPendienteConfirmacion)
+                  setTierPendienteConfirmacion(null)
+                }}
+              >
+                Sí, usar este Tier
               </Boton>
             </div>
           </section>
@@ -915,236 +1167,250 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
         </div>
       )}
 
-      <Tarjeta className="p-6">
-        <form onSubmit={manejarEnvio} noValidate className="grid gap-4">
+      <Tarjeta className="p-5 sm:p-6">
+        <form onSubmit={manejarEnvio} noValidate className="space-y-6">
           {errores.formulario && <ErrorAlerta mensaje={errores.formulario} />}
 
-          <div className="grid items-start gap-4 sm:grid-cols-2">
-            <Campo
-              etiqueta="Nombre"
-              valor={datos.nombre}
-              onCambio={(evento) => actualizar('nombre', evento.target.value)}
-              error={errores.nombre}
-              maxLength={150}
-              requerido
-            />
-            <Campo
-              etiqueta="Código de Material"
-              valor={datos.codigo_material}
-              onCambio={(evento) => actualizar('codigo_material', evento.target.value)}
-              error={errores.codigo_material}
-              maxLength={30}
-              requerido={!esEdicion}
-              deshabilitado={esEdicion}
-              ayuda={esEdicion ? 'El código del material no se puede modificar una vez registrado.' : ''}
-            />
-            {!esEdicion && datos.modo === 'unico' && (
+          <section className="space-y-4">
+            <EncabezadoSeccion
+              icono={SlidersHorizontal}
+              subtitulo={esEdicion
+                ? `Código de material: ${codigoMaterialActual || '—'} (inmutable).`
+                : 'Datos principales de catálogo, clasificación y valoración.'}
+            >
+              Información general
+            </EncabezadoSeccion>
+
+            <div className="grid items-start gap-4 sm:grid-cols-2">
               <Campo
-                etiqueta="Código de Ejemplar"
-                valor={datos.codigo_material.trim()
-                  ? codigoEjemplarPorDefecto(datos.codigo_material, 0)
-                  : ''}
-                ayuda="Se genera automáticamente para la única unidad registrada."
-                readOnly
+                etiqueta="Nombre"
+                valor={datos.nombre}
+                onCambio={(evento) => actualizar('nombre', evento.target.value)}
+                error={errores.nombre}
+                maxLength={150}
+                requerido
               />
-            )}
-            <Campo
-              etiqueta="Descripción (opcional)"
-              tipo="area"
-              valor={datos.descripcion}
-              onCambio={(evento) => actualizar('descripcion', evento.target.value)}
-              rows={2}
-              className="sm:col-span-2"
-            />
-            <Campo
-              etiqueta="Tipo"
-              opciones={OPCIONES_TIPO}
-              valor={datos.tipo}
-              onCambio={(evento) => actualizar('tipo', evento.target.value)}
-              requerido
-            />
-            {!esEdicion && (
+              {!esEdicion && (
+                <Campo
+                  etiqueta="Código de Material"
+                  valor={datos.codigo_material}
+                  onCambio={(evento) => actualizar('codigo_material', evento.target.value)}
+                  error={errores.codigo_material}
+                  maxLength={30}
+                  requerido
+                />
+              )}
+              {!esEdicion && datos.modo === 'unico' && (
+                <Campo
+                  etiqueta="Código de Ejemplar"
+                  valor={datos.codigo_material.trim()
+                    ? codigoEjemplarPorDefecto(datos.codigo_material, 0)
+                    : ''}
+                  ayuda="Se genera automáticamente para el único ejemplar registrado."
+                  readOnly
+                />
+              )}
               <Campo
-                etiqueta="Modo de registro (opcional)"
-                opciones={[
-                  { valor: 'unico', etiqueta: 'Único' },
-                  { valor: 'lote', etiqueta: 'Lote idéntico' },
-                  { valor: 'detalle', etiqueta: 'Por detalle' },
-                ]}
-                valor={datos.modo}
-                onCambio={(evento) => cambiarModo(evento.target.value)}
+                etiqueta="Tipo"
+                opciones={OPCIONES_TIPO}
+                valor={datos.tipo}
+                onCambio={(evento) => actualizar('tipo', evento.target.value)}
+                requerido
               />
-            )}
-            {(esEdicion || (!esEdicion && datos.modo === 'detalle')) && (
+              {!esEdicion && (
+                <Campo
+                  etiqueta="Modo de registro (opcional)"
+                  opciones={[
+                    { valor: 'unico', etiqueta: 'Único' },
+                    { valor: 'lote', etiqueta: 'Lote idéntico' },
+                    { valor: 'detalle', etiqueta: 'Por detalle' },
+                  ]}
+                  valor={datos.modo}
+                  onCambio={(evento) => cambiarModo(evento.target.value)}
+                />
+              )}
               <Campo
-                etiqueta="Estado"
-                opciones={opcionesEstadoGeneral}
-                valor={datos.estado}
-                deshabilitado={estadoGeneralBloqueado}
-                onCambio={(evento) => esEdicion
-                  ? solicitarCambioEstadoGeneral(evento.target.value)
-                  : actualizar('estado', evento.target.value)}
-                error={errores.estado}
-                ayuda={esEdicion
-                  ? estadoGeneralBloqueado
-                    ? `No se puede cambiar el estado general: no hay ejemplares Disponibles o En mantenimiento. El estado actual es ${ETIQUETAS_ESTADO[datos.estado] || datos.estado}.`
-                    : estadoGeneralModificado
-                    ? `Cambio confirmado: al guardar, los ejemplares elegibles pasarán a "${datos.estado === 'en_mantenimiento' ? 'En mantenimiento' : 'Disponible'}".`
-                    : 'Cambiar el estado general afectará solo a los ejemplares Disponibles o En mantenimiento; los Prestados o Reservados conservarán su estado.'
-                  : datos.estado === 'en_mantenimiento'
-                    ? 'Todas las instancias están En mantenimiento y sus estados no se pueden modificar.'
-                    : 'Todas las instancias inician Disponibles; puedes poner algunas En mantenimiento. Si todas quedan así, el material también cambiará a En mantenimiento.'}
-                requerido={!esEdicion}
-              />
-            )}
-            {!esEdicion && datos.modo !== 'unico' && (
-              <Campo
-                etiqueta="Cantidad de ejemplares"
+                etiqueta="Precio (S/)"
                 tipo="number"
-                min="2"
-                max={MAXIMO_EJEMPLARES_REGISTRO}
-                step="1"
-                valor={cantidadEjemplares}
-                ayuda={`Rango permitido: 2–${MAXIMO_EJEMPLARES_REGISTRO} ejemplares.`}
-                onCambio={(evento) => cambiarCantidadEjemplares(evento.target.value)}
-                error={errores.stock}
+                min="0"
+                step="0.01"
+                valor={datos.precio}
+                onCambio={(evento) => actualizar('precio', evento.target.value)}
+                error={errores.precio}
                 requerido
+                ayuda={`≤ S/ ${UMBRAL_PRECIO_TIER_RESTRINGIDO}: Restringido · S/ ${(UMBRAL_PRECIO_TIER_RESTRINGIDO + 0.01).toFixed(2)}–${UMBRAL_PRECIO_ALTO_VALOR}: Estándar · > S/ ${UMBRAL_PRECIO_ALTO_VALOR}: Alto valor y Tier Avanzado.`}
               />
-            )}
+              {(esEdicion || (!esEdicion && datos.modo === 'detalle')) && (
+                <Campo
+                  etiqueta="Estado general"
+                  opciones={opcionesEstadoGeneral}
+                  valor={datos.estado}
+                  deshabilitado={estadoGeneralBloqueado}
+                  controlClassName={estadoGeneralBloqueado ? 'cursor-not-allowed opacity-70' : ''}
+                  onCambio={(evento) => esEdicion
+                    ? solicitarCambioEstadoGeneral(evento.target.value)
+                    : actualizar('estado', evento.target.value)}
+                  error={errores.estado}
+                  ayuda={esEdicion
+                    ? estadoGeneralBloqueado
+                      ? `Sin ejemplares modificables manualmente (actual: ${ETIQUETAS_ESTADO[datos.estado] || datos.estado}).`
+                      : estadoGeneralModificado
+                        ? `Confirmado: al guardar, los ejemplares elegibles pasarán a "${datos.estado === 'en_mantenimiento' ? 'En mantenimiento' : 'Disponible'}".`
+                        : 'Solo afecta a ejemplares Disponibles o En mantenimiento; Prestados y Reservados se conservan.'
+                    : datos.estado === 'en_mantenimiento'
+                      ? 'Todos los ejemplares iniciarán En mantenimiento.'
+                      : 'Puedes marcar algunos ejemplares En mantenimiento; si todos quedan así, el material cambia también.'}
+                  requerido={!esEdicion}
+                />
+              )}
+              {!esEdicion && datos.modo !== 'unico' && (
+                <Campo
+                  etiqueta="Stock"
+                  tipo="number"
+                  min="2"
+                  max={MAXIMO_EJEMPLARES_REGISTRO}
+                  step="1"
+                  valor={cantidadEjemplares}
+                  ayuda={`Rango permitido: 2–${MAXIMO_EJEMPLARES_REGISTRO} ejemplares.`}
+                  onCambio={(evento) => cambiarCantidadEjemplares(evento.target.value)}
+                  error={errores.stock}
+                  requerido
+                />
+              )}
+              {!esEdicion && ['unico', 'lote'].includes(datos.modo) && (
+                <Campo
+                  etiqueta="Estado inicial"
+                  opciones={OPCIONES_ESTADO_INICIAL_EJEMPLAR}
+                  valor={datos.estado_inicial_ejemplares}
+                  onCambio={(evento) => actualizar('estado_inicial_ejemplares', evento.target.value)}
+                  requerido
+                />
+              )}
+              {!esEdicion && datos.modo === 'lote' && (
+                <p className="rounded-lg border border-borde bg-fondo/50 px-3 py-2 text-xs text-texto-suave sm:col-span-2" role="status" aria-live="polite">
+                  Los códigos de ejemplar se generan a partir del Código de Material.
+                  {ejemplosCodigoLote && (
+                    <> Ejemplo: <code className="font-mono text-texto">{ejemplosCodigoLote.primero}</code> a <code className="font-mono text-texto">{ejemplosCodigoLote.ultimo}</code>.</>
+                  )}
+                </p>
+              )}
+              <Campo
+                etiqueta="Descripción (opcional)"
+                tipo="area"
+                valor={datos.descripcion}
+                onCambio={(evento) => actualizar('descripcion', evento.target.value)}
+                rows={2}
+                className="sm:col-span-2"
+              />
+            </div>
+          </section>
+
+          <section className="space-y-4">
+            <EncabezadoSeccion
+              icono={ImageIcon}
+              subtitulo="Características físicas comunes del material e imagen de catálogo."
+            >
+              Ficha técnica e imagen
+            </EncabezadoSeccion>
+
             {!esEdicion && datos.modo === 'lote' && (
-              <p className="sm:col-span-2 text-sm text-texto-suave" role="status" aria-live="polite">
-                Los códigos de ejemplar se completan automáticamente a partir del Código de Material.
-                {ejemplosCodigoLote && (
-                  <> Ejemplo: <code className="font-mono text-texto">{ejemplosCodigoLote.primero}</code> (primero) y <code className="font-mono text-texto">{ejemplosCodigoLote.ultimo}</code> (último).</>
+              <p role="status" className="rounded-lg border border-amber-300/70 bg-amber-50/70 px-3 py-2 text-xs text-amber-900 dark:border-amber-700/50 dark:bg-amber-950/30 dark:text-amber-200">
+                Al crear por lote no se asignan números de serie; podrás añadirlos después editando cada ejemplar.
+              </p>
+            )}
+
+            <div className="grid gap-4 sm:grid-cols-3">
+              <Campo
+                etiqueta="Marca (opcional)"
+                valor={datos.marca}
+                onCambio={(evento) => actualizar('marca', evento.target.value)}
+                maxLength={60}
+              />
+              <Campo
+                etiqueta="Modelo (opcional)"
+                valor={datos.modelo}
+                onCambio={(evento) => actualizar('modelo', evento.target.value)}
+                maxLength={60}
+              />
+              <Campo
+                etiqueta={!esEdicion && datos.modo === 'unico'
+                  ? 'Color del ejemplar (opcional)'
+                  : !esEdicion
+                    ? datos.modo === 'lote'
+                      ? 'Color de los ejemplares (opcional)'
+                      : 'Color predeterminado (opcional)'
+                    : 'Color del material (opcional)'}
+                valor={datos.color}
+                onCambio={(evento) => actualizar('color', evento.target.value)}
+                maxLength={30}
+              />
+            </div>
+
+            {!esEdicion && (datos.modo === 'unico' || datos.modo === 'lote') && (
+              <div className="grid gap-4 sm:grid-cols-2">
+                {datos.modo === 'unico' && (
+                  <Campo
+                    etiqueta="Número de serie (opcional)"
+                    valor={datos.numero_serie}
+                    onCambio={(evento) => actualizar('numero_serie', evento.target.value)}
+                    maxLength={50}
+                  />
                 )}
-              </p>
+                <Campo
+                  etiqueta={datos.modo === 'lote' ? 'Estante por defecto (opcional)' : 'Estante (opcional)'}
+                  valor={datos.ubicacion}
+                  onCambio={(evento) => actualizar('ubicacion', evento.target.value)}
+                  maxLength={100}
+                />
+                <Campo
+                  etiqueta={datos.modo === 'lote' ? 'Observaciones de los ejemplares (opcional)' : 'Observaciones del ejemplar (opcional)'}
+                  tipo="area"
+                  valor={datos.observaciones}
+                  onCambio={(evento) => actualizar('observaciones', evento.target.value)}
+                  rows={2}
+                  className="sm:col-span-2"
+                />
+              </div>
             )}
-            {!esEdicion && ['unico', 'lote'].includes(datos.modo) && (
-              <Campo
-                etiqueta="Estado"
-                opciones={OPCIONES_ESTADO_INICIAL_EJEMPLAR}
-                valor={datos.estado_inicial_ejemplares}
-                onCambio={(evento) => actualizar('estado_inicial_ejemplares', evento.target.value)}
-                requerido
-              />
-            )}
-          </div>
 
-          <Campo
-            etiqueta="Precio"
-            tipo="number"
-            min="0"
-            step="0.01"
-            valor={datos.precio}
-            onCambio={(evento) => actualizar('precio', evento.target.value)}
-            error={errores.precio}
-            requerido
-            ayuda={`Los materiales con precio mayor a S/ ${UMBRAL_PRECIO_ALTO_VALOR} se clasifican automáticamente como Alto valor.`}
-          />
-
-          <EncabezadoSeccion>Ficha técnica</EncabezadoSeccion>
-          {!esEdicion && datos.modo === 'lote' && (
-            <p role="status" className="-mt-3 mb-4 text-sm text-texto-suave">
-              <span aria-hidden="true" className="mr-1 font-bold text-amber-600 dark:text-amber-400">*</span>
-              Al crear el lote no se asignan números de serie. Después, edita cada ejemplar para añadir el suyo.
-            </p>
-          )}
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Campo
-              etiqueta="Marca (opcional)"
-              valor={datos.marca}
-              onCambio={(evento) => actualizar('marca', evento.target.value)}
-              maxLength={60}
-            />
-            <Campo
-              etiqueta="Modelo (opcional)"
-              valor={datos.modelo}
-              onCambio={(evento) => actualizar('modelo', evento.target.value)}
-              maxLength={60}
-            />
-            {(!esEdicion && datos.modo === 'unico') && (
-              <Campo
-                etiqueta="Número de serie (opcional)"
-                valor={datos.numero_serie}
-                onCambio={(evento) => actualizar('numero_serie', evento.target.value)}
-                maxLength={50}
-              />
-            )}
-            <Campo
-              etiqueta={!esEdicion && datos.modo === 'unico'
-                ? 'Color del ejemplar (opcional)'
-                : !esEdicion
-                  ? datos.modo === 'lote'
-                    ? 'Color de los ejemplares (opcional)'
-                    : 'Color predeterminado de ejemplares (opcional)'
-                  : 'Color del material (opcional)'}
-              valor={datos.color}
-              onCambio={(evento) => actualizar('color', evento.target.value)}
-              maxLength={30}
-            />
-            {!esEdicion && ['unico', 'lote'].includes(datos.modo) && (
-              <Campo
-                etiqueta={datos.modo === 'lote' ? 'Estante por defecto (opcional)' : 'Estante (opcional)'}
-                valor={datos.ubicacion}
-                onCambio={(evento) => actualizar('ubicacion', evento.target.value)}
-                maxLength={100}
-              />
-            )}
-            {!esEdicion && datos.modo === 'lote' && (
-              <Campo
-                etiqueta="Observaciones de los ejemplares (opcional)"
-                tipo="area"
-                valor={datos.observaciones}
-                onCambio={(evento) => actualizar('observaciones', evento.target.value)}
-                rows={2}
-              />
-            )}
-            {!esEdicion && datos.modo === 'unico' && (
-              <Campo
-                etiqueta="Observaciones del ejemplar (opcional)"
-                tipo="area"
-                valor={datos.observaciones}
-                onCambio={(evento) => actualizar('observaciones', evento.target.value)}
-                rows={2}
-              />
-            )}
-          </div>
-
-          <div className="grid gap-1">
-            <span className="text-sm font-semibold text-texto">
-              Foto del material (opcional)
-            </span>
-            {errores.foto ? (
-              <p className="text-xs text-error">{errores.foto}</p>
-            ) : (
-              <p className="text-xs text-texto-suave">
-                JPG, PNG o WEBP, hasta 4 MB.
-              </p>
-            )}
-            <input
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              aria-invalid={Boolean(errores.foto)}
-              onChange={manejarArchivoFoto}
-              className="block w-full text-sm text-texto file:mr-3 file:rounded-lg file:border-0 file:bg-superficie-alta file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-texto hover:file:bg-acento-50"
-            />
-            {datos.vistaPreviaFoto ? (
-              <img
-                className="mt-2 h-32 w-32 rounded-lg border border-borde object-cover"
-                src={datos.vistaPreviaFoto}
-                alt="Vista previa de la foto"
-              />
-            ) : (
-              <span className="mt-2 flex h-32 w-32 items-center justify-center rounded-lg border border-dashed border-borde text-xs text-texto-suave">
-                Sin foto
-              </span>
-            )}
-          </div>
+            <div className="flex flex-col gap-4 rounded-xl border border-dashed border-borde bg-fondo/40 p-4 sm:flex-row sm:items-center">
+              {datos.vistaPreviaFoto ? (
+                <img
+                  className="size-24 shrink-0 rounded-xl border border-borde object-cover shadow-xs"
+                  src={datos.vistaPreviaFoto}
+                  alt="Vista previa de la foto"
+                />
+              ) : (
+                <span className="flex size-24 shrink-0 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-borde bg-superficie text-xs text-texto-suave">
+                  <ImageIcon aria-hidden="true" className="size-5 opacity-60" />
+                  Sin foto
+                </span>
+              )}
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <span className="block text-sm font-semibold text-texto">
+                  Foto del material (opcional)
+                </span>
+                {errores.foto ? (
+                  <p className="text-xs text-error">{errores.foto}</p>
+                ) : (
+                  <p className="text-xs text-texto-suave">
+                    Formatos JPG, PNG o WEBP, tamaño máximo 4 MB.
+                  </p>
+                )}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  aria-invalid={Boolean(errores.foto)}
+                  onChange={manejarArchivoFoto}
+                  className="block w-full cursor-pointer text-sm text-texto-suave file:mr-3 file:cursor-pointer file:rounded-lg file:border file:border-borde file:bg-superficie-alta file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-texto file:transition-colors hover:file:bg-borde/40"
+                />
+              </div>
+            </div>
+          </section>
 
           {!esEdicion && datos.modo === 'detalle' && (
-            <>
-              <EncabezadoSeccion>Detalle de los ejemplares</EncabezadoSeccion>
+            <section className="space-y-4">
+              <EncabezadoSeccion icono={Package}>Detalle de los ejemplares</EncabezadoSeccion>
               <div className="grid gap-4">
                 {ejemplares.map((fila, indice) => (
                   <Tarjeta key={fila.id} className="grid gap-4 border border-borde p-4">
@@ -1212,7 +1478,7 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
                         accept="image/jpeg,image/png,image/webp"
                         aria-invalid={Boolean(erroresFilas[indice]?.foto)}
                         onChange={(evento) => manejarFotoEjemplar(indice, evento)}
-                        className="block w-full text-sm text-texto file:mr-3 file:rounded-lg file:border-0 file:bg-superficie-alta file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-texto hover:file:bg-acento-50"
+                        className="block w-full cursor-pointer text-sm text-texto-suave file:mr-3 file:cursor-pointer file:rounded-lg file:border file:border-borde file:bg-superficie-alta file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-texto file:transition-colors hover:file:bg-borde/40"
                       />
                       {erroresFilas[indice]?.foto && (
                         <p className="text-xs text-error">{erroresFilas[indice].foto}</p>
@@ -1228,116 +1494,221 @@ function MaterialForm({ material, onGuardado, onCancelar }) {
                   </Tarjeta>
                 ))}
               </div>
-            </>
+            </section>
           )}
 
-          <EncabezadoSeccion>Parámetros de reputación</EncabezadoSeccion>
+          <section className="space-y-4">
+            <EncabezadoSeccion
+              icono={ShieldCheck}
+              subtitulo="Nivel de acceso requerido, duración máxima permitida y costos por daño."
+            >
+              Acceso, plazo y costos
+            </EncabezadoSeccion>
 
-          <p className="text-xs text-texto-suave">
-            Los parámetros en blanco usan los valores por defecto del sistema. Los puntos
-            van de 0 a 500.
-          </p>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Campo
-              etiqueta={esEdicion ? 'Tier mínimo requerido' : 'Tier mínimo'}
-              opciones={OPCIONES_TIER}
-              valor={datos.tier_minimo_requerido}
-              onCambio={(evento) => actualizar('tier_minimo_requerido', evento.target.value)}
-              deshabilitado={Number(datos.precio) > UMBRAL_PRECIO_ALTO_VALOR}
-              ayuda={Number(datos.precio) > UMBRAL_PRECIO_ALTO_VALOR
-                ? 'Alto valor requiere Tier Avanzado.'
-                : ''}
-            />
-            <div className="grid content-start gap-2">
-              <span className="text-sm font-semibold text-texto">Tiempo máximo de préstamo</span>
-              <div className="grid grid-cols-3 gap-2">
-                <Campo
-                  etiqueta="Días"
-                  tipo="number"
-                  min="0"
-                  max={DURACION_MAXIMA_PRESTAMO_DIAS}
-                  step="1"
-                  valor={datos.tiempo_maximo_dias}
-                  onCambio={(evento) => actualizar(
-                    'tiempo_maximo_dias',
-                    limitarValorCampoDuracion('tiempo_maximo_dias', evento.target.value),
-                  )}
-                  error={errores.tiempo_maximo_prestamo}
-                />
-                <Campo
-                  etiqueta="Horas"
-                  tipo="number"
-                  min="0"
-                  max="23"
-                  step="1"
-                  valor={datos.tiempo_maximo_horas}
-                  onCambio={(evento) => actualizar(
-                    'tiempo_maximo_horas',
-                    limitarValorCampoDuracion('tiempo_maximo_horas', evento.target.value),
-                  )}
-                />
-                <Campo
-                  etiqueta="Minutos"
-                  tipo="number"
-                  min="0"
-                  max="59"
-                  step="1"
-                  valor={datos.tiempo_maximo_minutos}
-                  onCambio={(evento) => actualizar(
-                    'tiempo_maximo_minutos',
-                    limitarValorCampoDuracion('tiempo_maximo_minutos', evento.target.value),
-                  )}
-                />
-              </div>
-              <p className="text-xs text-texto-suave">
-                Ingresa cualquier duración entre 1 hora y {DURACION_MAXIMA_PRESTAMO_DIAS} días. Valor predeterminado para todos los Tiers: 3 días.
-              </p>
-            </div>
-            {CAMPOS_PUNTOS.map(({ campo, etiqueta }) => (
+            <div className="grid items-start gap-4 sm:grid-cols-2">
               <Campo
-                key={campo}
-                etiqueta={`${etiqueta} (opcional)`}
+                etiqueta={esEdicion ? 'Tier mínimo requerido' : 'Tier mínimo'}
+                opciones={OPCIONES_TIER}
+                valor={datos.tier_minimo_requerido}
+                onCambio={(evento) => actualizar('tier_minimo_requerido', evento.target.value)}
+                deshabilitado={Number(datos.precio) > UMBRAL_PRECIO_ALTO_VALOR}
+                controlClassName={Number(datos.precio) > UMBRAL_PRECIO_ALTO_VALOR ? 'cursor-not-allowed opacity-70' : ''}
+                ayuda={Number(datos.precio) > UMBRAL_PRECIO_ALTO_VALOR
+                  ? 'Alto valor exige Tier Avanzado automáticamente.'
+                  : tierSugeridoActual
+                    ? `Sugerido por precio: ${ETIQUETAS_TIER[tierSugeridoActual]}. Cambiarlo pedirá confirmación.`
+                    : ''}
+              />
+              <div className="grid content-start gap-2 rounded-xl border border-borde/80 bg-fondo/40 p-3">
+                <span className="text-sm font-semibold text-texto">Tiempo máximo de préstamo</span>
+                <div className="grid grid-cols-3 gap-2">
+                  <Campo
+                    etiqueta="Días"
+                    tipo="number"
+                    min="0"
+                    max={DURACION_MAXIMA_PRESTAMO_DIAS}
+                    step="1"
+                    valor={datos.tiempo_maximo_dias}
+                    onCambio={(evento) => actualizar(
+                      'tiempo_maximo_dias',
+                      limitarValorCampoDuracion('tiempo_maximo_dias', evento.target.value),
+                    )}
+                    error={errores.tiempo_maximo_prestamo}
+                  />
+                  <Campo
+                    etiqueta="Horas"
+                    tipo="number"
+                    min="0"
+                    max="23"
+                    step="1"
+                    valor={datos.tiempo_maximo_horas}
+                    onCambio={(evento) => actualizar(
+                      'tiempo_maximo_horas',
+                      limitarValorCampoDuracion('tiempo_maximo_horas', evento.target.value),
+                    )}
+                  />
+                  <Campo
+                    etiqueta="Minutos"
+                    tipo="number"
+                    min="0"
+                    max="59"
+                    step="1"
+                    valor={datos.tiempo_maximo_minutos}
+                    onCambio={(evento) => actualizar(
+                      'tiempo_maximo_minutos',
+                      limitarValorCampoDuracion('tiempo_maximo_minutos', evento.target.value),
+                    )}
+                  />
+                </div>
+                <p className="text-xs text-texto-suave">
+                  Entre 1 hora y {DURACION_MAXIMA_PRESTAMO_DIAS} días (predeterminado: 3 días).
+                </p>
+              </div>
+              <Campo
+                etiqueta="Costo de reparación (S/, opcional)"
                 tipo="number"
                 min="0"
-                max="500"
-                step="1"
-                valor={datos[campo]}
-                onCambio={(evento) => actualizar(campo, evento.target.value)}
-                error={errores[campo]}
+                step="0.01"
+                valor={datos.costo_reparacion}
+                ayuda="Aplicado solo ante daño parcial; valor no negativo."
+                onCambio={(evento) => actualizar('costo_reparacion', evento.target.value)}
+                error={errores.costo_reparacion}
               />
-            ))}
-            <Campo
-              etiqueta="Costo de reparación (opcional)"
-              tipo="number"
-              min="0"
-              step="0.01"
-              valor={datos.costo_reparacion}
-              ayuda="No puede ser negativo."
-              onCambio={(evento) => actualizar('costo_reparacion', evento.target.value)}
-              error={errores.costo_reparacion}
-            />
-            <Campo
-              etiqueta="Costo de reposición (opcional)"
-              tipo="number"
-              min="0"
-              step="0.01"
-              valor={datos.costo_reposicion}
-              ayuda="Por defecto, se completa con el Precio. Puedes cambiarlo manualmente; no puede ser negativo."
-              onCambio={(evento) => actualizar('costo_reposicion', evento.target.value)}
-              error={errores.costo_reposicion}
-            />
-          </div>
+              <Campo
+                etiqueta="Costo de reposición (S/, opcional)"
+                tipo="number"
+                min="0"
+                step="0.01"
+                valor={datos.costo_reposicion}
+                ayuda="Por defecto toma el precio; editable y no negativo."
+                onCambio={(evento) => actualizar('costo_reposicion', evento.target.value)}
+                error={errores.costo_reposicion}
+              />
+            </div>
+          </section>
 
-          <div className="mt-2 flex flex-wrap gap-2">
-            <Boton tipo="submit" cargando={enviando}>
-              {esEdicion ? 'Guardar cambios' : 'Registrar material'}
-            </Boton>
+          <section className="space-y-4">
+            <EncabezadoSeccion
+              icono={Award}
+              subtitulo="Sugeridos automáticamente según el rango de precio (0 a 350 pts); si dejas un campo vacío se usará la sugerencia."
+            >
+              Parámetros de reputación
+            </EncabezadoSeccion>
+
+            <div
+              className="space-y-2.5 rounded-xl border border-borde bg-superficie-alta/40 p-3.5 text-xs"
+              role="status"
+              aria-live="polite"
+            >
+              {rangoPrecioActual ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-texto">
+                        Rango de precio: {rangoPrecioActual.etiqueta} ({formatearRangoPrecio(rangoPrecioActual)})
+                      </span>
+                      <span
+                        className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                          puntosCoincidenConPrecio
+                            ? 'border-emerald-300 bg-emerald-100 text-emerald-800 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                            : 'border-amber-300 bg-amber-100 text-amber-900 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                        }`}
+                      >
+                        {puntosCoincidenConPrecio ? 'Sugerencia aplicada' : 'Personalizados'}
+                      </span>
+                    </div>
+                    {!puntosCoincidenConPrecio && (
+                      <Boton
+                        tipo="button"
+                        variante="secundario"
+                        tamanio="pequeno"
+                        onClick={aplicarPuntosSugeridos}
+                      >
+                        Aplicar puntos sugeridos
+                      </Boton>
+                    )}
+                  </div>
+                  <p className="text-texto-suave">
+                    Sugerencia:{' '}
+                    <strong className="text-texto">+{rangoPrecioActual.bonificacion_tiempo}</strong> bonif. ·{' '}
+                    <strong className="text-texto">-{rangoPrecioActual.deduccion_tardanza}</strong> tardanza ·{' '}
+                    <strong className="text-texto">-{rangoPrecioActual.deduccion_dano_parcial}</strong> daño parcial ·{' '}
+                    <strong className="text-texto">-{rangoPrecioActual.deduccion_dano_total}</strong> daño total.
+                  </p>
+                </>
+              ) : (
+                <p className="text-texto-suave">
+                  Ingresa el precio arriba para calcular los puntos sugeridos automáticamente.
+                </p>
+              )}
+
+              <details className="border-t border-borde/60 pt-1.5">
+                <summary className="cursor-pointer font-semibold text-marca-700 hover:underline dark:text-marca-400">
+                  Ver tabla de rangos de precios
+                </summary>
+                <div className="mt-2 overflow-x-auto">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-borde text-texto-suave">
+                        <th className="py-1.5 pr-3 font-semibold">Rango</th>
+                        <th className="py-1.5 pr-3 font-semibold">Precio</th>
+                        <th className="py-1.5 px-2 text-right font-semibold">Bonif.</th>
+                        <th className="py-1.5 px-2 text-right font-semibold">Tardanza</th>
+                        <th className="py-1.5 px-2 text-right font-semibold">Daño parcial</th>
+                        <th className="py-1.5 pl-2 text-right font-semibold">Daño total</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {RANGOS_PRECIO_PUNTOS.map((rango) => {
+                        const activo = rangoPrecioActual?.codigo === rango.codigo
+                        return (
+                          <tr
+                            key={rango.codigo}
+                            className={`border-b border-borde/40 last:border-b-0 ${
+                              activo ? 'bg-marca-500/15 font-semibold text-texto' : 'text-texto-suave'
+                            }`}
+                          >
+                            <td className="py-1.5 pr-3">{rango.etiqueta}</td>
+                            <td className="whitespace-nowrap py-1.5 pr-3">{formatearRangoPrecio(rango)}</td>
+                            <td className="py-1.5 px-2 text-right">+{rango.bonificacion_tiempo}</td>
+                            <td className="py-1.5 px-2 text-right">-{rango.deduccion_tardanza}</td>
+                            <td className="py-1.5 px-2 text-right">-{rango.deduccion_dano_parcial}</td>
+                            <td className="py-1.5 pl-2 text-right">-{rango.deduccion_dano_total}</td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {CAMPOS_PUNTOS.map(({ campo, etiqueta }) => (
+                <Campo
+                  key={campo}
+                  etiqueta={`${etiqueta} (opcional)`}
+                  tipo="number"
+                  min="0"
+                  max="350"
+                  step="1"
+                  valor={datos[campo]}
+                  onCambio={(evento) => actualizar(campo, evento.target.value)}
+                  error={errores[campo]}
+                />
+              ))}
+            </div>
+          </section>
+
+          <div className="flex flex-wrap items-center justify-end gap-3 border-t border-borde pt-5">
             {onCancelar && (
               <Boton variante="secundario" tipo="button" deshabilitado={enviando} onClick={onCancelar}>
                 Cancelar
               </Boton>
             )}
+            <Boton tipo="submit" cargando={enviando}>
+              {esEdicion ? 'Guardar cambios' : 'Registrar material'}
+            </Boton>
           </div>
         </form>
       </Tarjeta>

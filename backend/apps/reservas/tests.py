@@ -1,7 +1,7 @@
 """Pruebas de servicios, API y concurrencia para el módulo de reservas (HU06-HU08, HU13)."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 from io import BytesIO
 import tempfile
 from threading import Barrier
@@ -11,7 +11,7 @@ from django.core.files.storage import FileSystemStorage
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.db import close_old_connections
-from django.test import TestCase, TransactionTestCase, override_settings
+from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 from PIL import Image
 from rest_framework.test import APITestCase
@@ -44,7 +44,7 @@ from apps.reservas.services import (
     rechazar_reserva,
 )
 from apps.usuarios.models import Rol
-from apps.usuarios.services import registrar_usuario
+from apps.usuarios.services import obtener_limites_prestatario, registrar_usuario
 from apps.usuarios.sesiones import (
     CLAVE_SESION_ULTIMA_ACTIVIDAD,
     CLAVE_SESION_USUARIO_ID,
@@ -63,6 +63,17 @@ def _rango_reserva_futuro():
         inicio += timedelta(days=1)
     inicio = inicio.replace(hour=10, minute=0)
     return inicio, inicio + timedelta(minutes=90)
+
+
+def _proxima_entrega_en_horario():
+    ahora = timezone.localtime(timezone.now())
+    dias_hasta_lunes = (-ahora.weekday()) % 7
+    lunes = (ahora + timedelta(days=dias_hasta_lunes)).replace(
+        hour=10, minute=0, second=0, microsecond=0
+    )
+    if lunes <= ahora:
+        lunes += timedelta(days=7)
+    return lunes
 
 
 def crear_reserva(**datos):
@@ -121,6 +132,7 @@ def crear_usuario(email, dni, rol="prestatario", **cambios):
         apellido="Torres",
         email=email,
         dni=dni,
+        telefono="987654321",
         tipo="estudiante",
         facultad="Ingeniería",
         password="ClaveSegura123!",
@@ -142,6 +154,7 @@ def crear_material(**cambios):
         "tier_minimo_requerido": "estandar",
     }
     datos.update(cambios)
+    datos.setdefault("precio", "50.01")
     return registrar_material(**datos)
 
 
@@ -152,10 +165,15 @@ def registrar_prestamo(**datos):
     )
     ahora = timezone.localtime(timezone.now())
     contexto_hora = nullcontext()
-    if ahora.hour < 8 or ahora.hour > 18:
+    if ahora.time() < time(8, 0) or ahora.time() > time(18, 0):
+        hora_entrega = ahora.replace(hour=10, minute=0, second=0, microsecond=0)
+        if hora_entrega <= ahora:
+            hora_entrega += timedelta(days=1)
+        while hora_entrega.weekday() > 4:
+            hora_entrega += timedelta(days=1)
         contexto_hora = patch(
             "apps.prestamos.services.timezone.now",
-            return_value=ahora.replace(hour=10, minute=0, second=0, microsecond=0),
+            return_value=hora_entrega,
         )
     with contexto_hora:
         with storage_garantias_temporal():
@@ -238,20 +256,24 @@ class ReservasServiceTestCase(TestCase):
 
     def test_prestamo_activo_impide_reservar_un_rango_que_se_solapa(self):
         material = crear_material(codigo_material="EQ-RES-04", stock=1)
-        prestamo = registrar_prestamo(
-            dni_prestatario=self.prestatario_estandar.dni,
-            material_id=material.id,
-            tiempo_prestamo_dias=1,
-            checklist_inicial=CHECKLIST,
-            registrado_por=self.gestor,
-        )
-
-        with self.assertRaises(ReservaError) as error:
-            crear_reserva(
-                usuario=self.prestatario_avanzado,
+        with patch(
+            "apps.prestamos.services.timezone.now",
+            return_value=_proxima_entrega_en_horario(),
+        ):
+            prestamo = registrar_prestamo(
+                dni_prestatario=self.prestatario_estandar.dni,
                 material_id=material.id,
-                justificacion="Rango ocupado por un préstamo activo",
+                tiempo_prestamo_dias=1,
+                checklist_inicial=CHECKLIST,
+                registrado_por=self.gestor,
             )
+
+            with self.assertRaises(ReservaError) as error:
+                crear_reserva(
+                    usuario=self.prestatario_avanzado,
+                    material_id=material.id,
+                    justificacion="Rango ocupado por un préstamo activo",
+                )
 
         self.assertEqual(error.exception.status_code, 409)
         self.assertEqual(Reserva.objects.filter(material=material).count(), 0)
@@ -298,11 +320,11 @@ class ReservasServiceTestCase(TestCase):
         self.assertFalse(Reserva.objects.filter(material=material).exists())
         self.assertEqual(self.prestatario_estandar.reputacion_puntaje, puntaje_antes)
 
-    @override_settings(MAXIMO_RESERVAS_ACTIVAS=2)
     def test_maximo_reservas_activas_bloquea_exceso(self):
         m1 = crear_material(codigo_material="EQ-MAX-01", stock=1)
         m2 = crear_material(codigo_material="EQ-MAX-02", stock=1)
         m3 = crear_material(codigo_material="EQ-MAX-03", stock=1)
+        m4 = crear_material(codigo_material="EQ-MAX-04", stock=1)
 
         crear_reserva(
             usuario=self.prestatario_estandar,
@@ -314,14 +336,31 @@ class ReservasServiceTestCase(TestCase):
             material_id=m2.id,
             justificacion="Dos",
         )
+        crear_reserva(
+            usuario=self.prestatario_estandar,
+            material_id=m3.id,
+            justificacion="Tres",
+        )
 
         with self.assertRaises(ReservaError) as ctx:
             crear_reserva(
                 usuario=self.prestatario_estandar,
-                material_id=m3.id,
-                justificacion="Tres",
+                material_id=m4.id,
+                justificacion="Cuatro",
             )
         self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_limite_reservas_se_iguala_al_limite_prestamos_por_tier(self):
+        limites_esperados = {
+            "restringido": (self.prestatario_restringido, 2),
+            "estandar": (self.prestatario_estandar, 3),
+            "avanzado": (self.prestatario_avanzado, 5),
+        }
+        for tier, (usuario, maximo) in limites_esperados.items():
+            with self.subTest(tier=tier):
+                datos = obtener_limites_prestatario(usuario)
+                self.assertEqual(datos["maximo_reservas_activas"], maximo)
+                self.assertEqual(datos["maximo_prestamos_activos"], maximo)
 
     def test_reserva_excepcional_permite_estandar_con_material_avanzado(self):
         material = crear_material(
@@ -407,16 +446,20 @@ class ReservasServiceTestCase(TestCase):
             self.assertIn("antes de la fecha de inicio", antes_del_inicio.exception.mensaje)
 
             # Préstamo directo sobre instancia reservada sin reserva_id es rechazado
-            with self.assertRaises(PrestamoError) as err_directo:
-                registrar_prestamo_real(
-                    dni_prestatario=self.prestatario_estandar.dni,
-                    material_id=material.id,
-                    instancia_id=aprobada.instancia_id,
-                    tiempo_prestamo_dias=1,
-                    checklist_inicial=CHECKLIST,
-                    fotos_checklist=[crear_foto_checklist() for _ in CHECKLIST],
-                    registrado_por=self.gestor,
-                )
+            with patch(
+                "apps.prestamos.services.timezone.now",
+                return_value=aprobada.fecha_inicio - timedelta(hours=2),
+            ):
+                with self.assertRaises(PrestamoError) as err_directo:
+                    registrar_prestamo_real(
+                        dni_prestatario=self.prestatario_estandar.dni,
+                        material_id=material.id,
+                        instancia_id=aprobada.instancia_id,
+                        tiempo_prestamo_dias=1,
+                        checklist_inicial=CHECKLIST,
+                        fotos_checklist=[crear_foto_checklist() for _ in CHECKLIST],
+                        registrado_por=self.gestor,
+                    )
             self.assertEqual(err_directo.exception.status_code, 409)
 
             # Conversión válida con reserva_id reutilizando la garantía sin volver a subir PDFs
@@ -480,22 +523,26 @@ class ReservasServiceTestCase(TestCase):
 
     def test_mismo_prestatario_no_reserva_ejemplar_prestado_en_rango_solapado(self):
         material = crear_material(codigo_material="EQ-RES-MISMO", stock=1)
-        prestamo = registrar_prestamo(
-            dni_prestatario=self.prestatario_estandar.dni,
-            material_id=material.id,
-            tiempo_prestamo_dias=1,
-            checklist_inicial=CHECKLIST,
-            registrado_por=self.gestor,
-        )
-        inicio, fin = _rango_reserva_futuro()
-        with self.assertRaises(ReservaError) as error:
-            crear_reserva(
-                usuario=self.prestatario_estandar,
+        with patch(
+            "apps.prestamos.services.timezone.now",
+            return_value=_proxima_entrega_en_horario(),
+        ):
+            prestamo = registrar_prestamo(
+                dni_prestatario=self.prestatario_estandar.dni,
                 material_id=material.id,
-                justificacion="Quiero seguir usándolo",
-                fecha_inicio=inicio,
-                fecha_fin=fin,
+                tiempo_prestamo_dias=1,
+                checklist_inicial=CHECKLIST,
+                registrado_por=self.gestor,
             )
+            inicio, fin = _rango_reserva_futuro()
+            with self.assertRaises(ReservaError) as error:
+                crear_reserva(
+                    usuario=self.prestatario_estandar,
+                    material_id=material.id,
+                    justificacion="Quiero seguir usándolo",
+                    fecha_inicio=inicio,
+                    fecha_fin=fin,
+                )
 
         self.assertEqual(error.exception.status_code, 409)
         self.assertEqual(prestamo.estado, "activo")
@@ -602,6 +649,17 @@ class ReservasAPITestCase(APITestCase):
         self.assertIn("fecha_fin", menor_1h.data)
         self.assertIn("1 hora (60 minutos)", str(menor_1h.data["fecha_fin"]))
 
+        exacto_1h = self.client.post(
+            "/api/reservas/",
+            {
+                **base,
+                "fecha_inicio": inicio.isoformat(),
+                "fecha_fin": (inicio + timedelta(minutes=60)).isoformat(),
+            },
+            format="json",
+        )
+        self.assertEqual(exacto_1h.status_code, 201)
+
     def test_api_reserva_permite_cruzar_fin_de_semana_y_cuenta_todos_los_dias_intermedios(self):
         self._autenticar(self.prestatario)
         # Material configurado a 4 días (dentro del máximo configurable de 15 días).
@@ -647,11 +705,15 @@ class ReservasAPITestCase(APITestCase):
 
     def test_reserva_rechaza_inicio_o_fin_en_sabado_o_domingo(self):
         self._autenticar(self.prestatario)
-        sabado = timezone.localtime(timezone.now()).replace(hour=10, minute=0, second=0, microsecond=0) + timedelta(days=1)
-        while sabado.weekday() != 5:
-            sabado += timedelta(days=1)
+        ahora = timezone.localtime(timezone.now())
+        dias_hasta_viernes = (4 - ahora.weekday()) % 7
+        viernes = (ahora + timedelta(days=dias_hasta_viernes)).replace(
+            hour=10, minute=0, second=0, microsecond=0
+        )
+        if viernes <= ahora:
+            viernes += timedelta(days=7)
+        sabado = viernes + timedelta(days=1)
         lunes = sabado + timedelta(days=2)
-        viernes = sabado - timedelta(days=1)
 
         # Inicio en sábado
         resp_sab_inicio = self.client.post(
@@ -941,6 +1003,7 @@ class ReservasCalendarioTestCase(APITestCase):
         reserva_2 = crear_reserva(
             usuario=self.prestatario_2,
             material_id=self.material.id,
+            instancia_id=reserva_1.instancia_id,
             justificacion="Proyecto miércoles",
             fecha_inicio=proximo_miercoles,
             fecha_fin=miercoles_fin,
@@ -998,33 +1061,36 @@ class ReservasCalendarioTestCase(APITestCase):
         """Se rechaza el préstamo si su duración sobrepasa el inicio de una reserva futura."""
         from apps.prestamos.services import PrestamoError
 
-        # Reserva confirmada para dentro de un día laborable
-        hoy = timezone.localtime(timezone.now()).replace(second=0, microsecond=0)
-        reserva_inicio = hoy + timedelta(days=1)
-        while reserva_inicio.weekday() > 4:
-            reserva_inicio += timedelta(days=1)
-        reserva_inicio = reserva_inicio.replace(hour=10, minute=0)
-        reserva_fin = reserva_inicio.replace(hour=14, minute=0)
+        with patch(
+            "apps.prestamos.services.timezone.now",
+            return_value=_proxima_entrega_en_horario(),
+        ):
+            # El préstamo empieza el lunes a las 10:00 y el recojo reservado
+            # es el martes a las 10:00, dentro del intervalo que ocuparía.
+            reserva_inicio = timezone.localtime(timezone.now()).replace(
+                second=0, microsecond=0
+            ) + timedelta(days=1)
+            reserva_inicio = reserva_inicio.replace(hour=10, minute=0)
+            reserva_fin = reserva_inicio.replace(hour=14, minute=0)
 
-        crear_reserva(
-            usuario=self.prestatario_1,
-            material_id=self.material.id,
-            justificacion="Reserva inminente",
-            fecha_inicio=reserva_inicio,
-            fecha_fin=reserva_fin,
-        )
-
-        # Intento de préstamo por 3 días (sobrepasaría el inicio de la reserva)
-        checklist = [{"elemento": "Pantalla", "observacion": "OK"}]
-        with self.assertRaises(PrestamoError) as ctx:
-            registrar_prestamo(
-                dni_prestatario=self.prestatario_2.dni,
+            crear_reserva(
+                usuario=self.prestatario_1,
                 material_id=self.material.id,
-                tiempo_prestamo_minutos=4290,
-                checklist_inicial=checklist,
-                registrado_por=self.gestor,
+                justificacion="Reserva inminente",
+                fecha_inicio=reserva_inicio,
+                fecha_fin=reserva_fin,
             )
-        self.assertIn("reserva", ctx.exception.mensaje.lower())
+
+            checklist = [{"elemento": "Pantalla", "observacion": "OK"}]
+            with self.assertRaises(PrestamoError) as ctx:
+                registrar_prestamo(
+                    dni_prestatario=self.prestatario_2.dni,
+                    material_id=self.material.id,
+                    tiempo_prestamo_minutos=4290,
+                    checklist_inicial=checklist,
+                    registrado_por=self.gestor,
+                )
+            self.assertIn("reserva", ctx.exception.mensaje.lower())
 
     def test_api_disponibilidad_calendario(self):
         """El endpoint de disponibilidad devuelve los días y franjas ocupadas correctamente."""
@@ -1204,3 +1270,272 @@ class DiasNoLaborablesAPITestCase(APITestCase):
         self.assertTrue(dia_info["es_dia_inhabilitado"])
         self.assertEqual(dia_info["motivo_inhabilitado"], "Mantenimiento eléctrico")
         self.assertFalse(dia_info["disponible"])
+
+    def test_crear_dia_no_laborable_cancela_todas_las_reservas_del_dia_y_notifica(self):
+        from apps.usuarios.models import TransaccionReputacion
+
+        otro_prestatario = crear_usuario(
+            "prest_feriados_2@unsa.edu.pe", "46000004", reputacion_tier="estandar"
+        )
+        material_2 = crear_material(
+            codigo_material="FER-02",
+            stock=1,
+            tier_minimo_requerido="estandar",
+            tiempo_maximo_prestamo=1440 * 3,
+        )
+        material_3 = crear_material(
+            codigo_material="FER-03",
+            stock=1,
+            tier_minimo_requerido="estandar",
+            tiempo_maximo_prestamo=1440 * 3,
+        )
+
+        lunes = self._proximo_lunes()
+        martes = lunes + timedelta(days=1)
+        miercoles = lunes + timedelta(days=2)
+        tz = timezone.get_current_timezone()
+
+        # 1) Reserva confirmada que inicia el lunes (bloqueando su instancia)
+        reserva_confirmada = crear_reserva(
+            usuario=self.prestatario,
+            material_id=self.material.id,
+            justificacion="Uso el lunes",
+            fecha_inicio=timezone.make_aware(datetime.combine(lunes, time(10, 0)), tz),
+            fecha_fin=timezone.make_aware(datetime.combine(lunes, time(14, 0)), tz),
+        )
+        instancia_lunes = reserva_confirmada.instancia
+        self.assertEqual(instancia_lunes.estado, "reservado")
+
+        # 2) Reserva en espera cuya devolución cae el lunes
+        viernes_previo = lunes - timedelta(days=3)
+        reserva_espera = Reserva.objects.create(
+            usuario=otro_prestatario,
+            material=material_2,
+            estado="en_espera",
+            justificacion="Solicitud en espera que termina el lunes",
+            fecha_inicio=timezone.make_aware(datetime.combine(viernes_previo, time(10, 0)), tz),
+            fecha_fin=timezone.make_aware(datetime.combine(lunes, time(16, 0)), tz),
+        )
+
+        # 3) Reserva de control para martes -> miércoles (NO debe cancelarse)
+        reserva_control = crear_reserva(
+            usuario=otro_prestatario,
+            material_id=material_3.id,
+            justificacion="Uso el martes",
+            fecha_inicio=timezone.make_aware(datetime.combine(martes, time(10, 0)), tz),
+            fecha_fin=timezone.make_aware(datetime.combine(miercoles, time(14, 0)), tz),
+        )
+
+        puntaje_antes_1 = self.prestatario.reputacion_puntaje
+        puntaje_antes_2 = otro_prestatario.reputacion_puntaje
+
+        self._iniciar_sesion(self.admin)
+        resp = self.client.post(
+            self.URL,
+            {"fecha": lunes.isoformat(), "motivo": "Feriado universitario"},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 201, resp.content)
+        datos = resp.json()
+        self.assertEqual(datos["reservas_afectadas"], 2)
+        self.assertEqual(datos["reservas_canceladas"], 2)
+        self.assertEqual(len(datos["detalle_reservas_canceladas"]), 2)
+
+        reserva_confirmada.refresh_from_db()
+        reserva_espera.refresh_from_db()
+        reserva_control.refresh_from_db()
+        instancia_lunes.refresh_from_db()
+        self.prestatario.refresh_from_db()
+        otro_prestatario.refresh_from_db()
+
+        self.assertEqual(reserva_confirmada.estado, "cancelada")
+        self.assertTrue(reserva_confirmada.aviso_cancelacion_pendiente)
+        self.assertIn("Feriado universitario", reserva_confirmada.motivo_cancelacion)
+        self.assertEqual(instancia_lunes.estado, "disponible")
+
+        self.assertEqual(reserva_espera.estado, "cancelada")
+        self.assertTrue(reserva_espera.aviso_cancelacion_pendiente)
+        self.assertIn("Feriado universitario", reserva_espera.motivo_cancelacion)
+
+        self.assertEqual(reserva_control.estado, "reservada")
+        self.assertFalse(reserva_control.aviso_cancelacion_pendiente)
+
+        # Cero penalización de reputación
+        self.assertEqual(self.prestatario.reputacion_puntaje, puntaje_antes_1)
+        self.assertEqual(otro_prestatario.reputacion_puntaje, puntaje_antes_2)
+        self.assertFalse(TransaccionReputacion.objects.filter(usuario=self.prestatario).exists())
+
+        # Notificación visible en la app para el prestatario afectado y descarte seguro
+        self._iniciar_sesion(self.prestatario)
+        avisos = self.client.get("/api/reservas/avisos-cancelacion/")
+        self.assertEqual(avisos.status_code, 200)
+        self.assertEqual([item["id"] for item in avisos.json()], [str(reserva_confirmada.id)])
+
+        # No puede marcar visto un aviso ajeno
+        ajeno = self.client.post(f"/api/reservas/{reserva_espera.id}/marcar-aviso-visto/", {})
+        self.assertEqual(ajeno.status_code, 404)
+
+        visto = self.client.post(f"/api/reservas/{reserva_confirmada.id}/marcar-aviso-visto/", {})
+        self.assertEqual(visto.status_code, 200)
+        self.assertEqual(self.client.get("/api/reservas/avisos-cancelacion/").json(), [])
+
+
+class BloqueoMorosidadReservasTestCase(TestCase):
+    """Reglas de negocio: un prestatario con préstamos vencidos no puede solicitar reservas."""
+
+    def setUp(self):
+        self.prestatario = crear_usuario("prestatario_moroso@unsa.edu.pe", "99000001", reputacion_tier="estandar")
+        self.gestor = crear_usuario("gestor_reservas@unsa.edu.pe", "99000002", rol="gestor")
+        self.material_estandar = crear_material(codigo_material="RES-EST-01", tier_minimo_requerido="estandar")
+        self.material_avanzado = crear_material(codigo_material="RES-AV-01", tier_minimo_requerido="avanzado")
+
+        tz = timezone.get_current_timezone()
+        # Fecha de reserva para el próximo lunes a las 10:00
+        lunes = timezone.localdate() + timedelta(days=(7 - timezone.localdate().weekday()))
+        self.inicio = timezone.make_aware(datetime.combine(lunes, time(10, 0)), tz)
+        self.fin = timezone.make_aware(datetime.combine(lunes, time(14, 0)), tz)
+
+    def test_prestatario_con_prestamo_vencido_no_puede_crear_reserva_normal(self):
+        # Entregamos un préstamo con el helper del módulo
+        p = registrar_prestamo(
+            dni_prestatario=self.prestatario.dni,
+            material_id=self.material_estandar.id,
+            tiempo_prestamo_dias=1,
+            checklist_inicial=[{"elemento": "Item", "observacion": ""}],
+            registrado_por=self.gestor,
+        )
+        # Marcamos como vencido
+        p.fecha_limite = timezone.now() - timedelta(hours=3)
+        p.estado = "vencido"
+        p.save(update_fields=["fecha_limite", "estado"])
+
+        with self.assertRaises(ReservaError) as ctx:
+            crear_reserva(
+                usuario=self.prestatario,
+                material_id=self.material_estandar.id,
+                justificacion="Proyecto de curso",
+                fecha_inicio=self.inicio,
+                fecha_fin=self.fin,
+            )
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertIn("préstamos vencidos pendientes de devolución", ctx.exception.mensaje)
+
+    def test_prestatario_con_prestamo_vencido_no_puede_crear_reserva_excepcional(self):
+        p = registrar_prestamo(
+            dni_prestatario=self.prestatario.dni,
+            material_id=self.material_estandar.id,
+            tiempo_prestamo_dias=1,
+            checklist_inicial=[{"elemento": "Item", "observacion": ""}],
+            registrado_por=self.gestor,
+        )
+        p.fecha_limite = timezone.now() - timedelta(hours=3)
+        p.estado = "vencido"
+        p.save(update_fields=["fecha_limite", "estado"])
+
+        with self.assertRaises(ReservaError) as ctx:
+            crear_reserva_excepcional(
+                usuario=self.prestatario,
+                material_id=self.material_avanzado.id,
+                justificacion="Excepción académica",
+                documento_identidad=SimpleUploadedFile("dni.pdf", b"%PDF-1.4", content_type="application/pdf"),
+                compromiso_responsabilidad=SimpleUploadedFile("comp.pdf", b"%PDF-1.4", content_type="application/pdf"),
+                fecha_inicio=self.inicio,
+                fecha_fin=self.fin,
+            )
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertIn("préstamos vencidos pendientes de devolución", ctx.exception.mensaje)
+
+    def test_expiracion_reserva_registra_sancion_auditable(self):
+        from apps.reservas.services import expirar_reservas
+        from apps.usuarios.models import TransaccionReputacion
+
+        reserva = crear_reserva(
+            usuario=self.prestatario,
+            material_id=self.material_estandar.id,
+            justificacion="Reserva a expirar",
+            fecha_inicio=self.inicio,
+            fecha_fin=self.fin,
+        )
+        # Adelantamos el tiempo para que expire el recojo
+        ahora_expiracion = reserva.fecha_limite_recojo + timedelta(minutes=1)
+        expirar_reservas(ahora=ahora_expiracion)
+
+        reserva.refresh_from_db()
+        self.assertEqual(reserva.estado, "cancelada_por_vencimiento")
+
+        # Comprobar que se registró la transacción en TransaccionReputacion
+        tx = TransaccionReputacion.objects.filter(usuario=self.prestatario, tipo="sancion_reserva_vencida").first()
+        self.assertIsNotNone(tx)
+        self.assertEqual(tx.puntos_delta, -20)
+        self.assertEqual(tx.reserva_id, str(reserva.id))
+
+
+class BusquedaTildesReservasAPITestCase(APITestCase):
+    """Verifica que las búsquedas por nombre/material en reservas ignoren tildes."""
+
+    def setUp(self):
+        self.gestor = crear_usuario("gestor_tildes@unsa.edu.pe", "99100001", rol="gestor")
+        self.prestatario = crear_usuario(
+            "jesus.marquez@unsa.edu.pe",
+            "99100002",
+            nombre="Jesús",
+            apellido="Márquez Agüero",
+            reputacion_tier="estandar",
+        )
+        self.material = crear_material(
+            nombre="Cámara Fotográfica Óptica",
+            codigo_material="EQ-CAM-TLD",
+            tier_minimo_requerido="estandar",
+        )
+        self.inicio, self.fin = _rango_reserva_futuro()
+        self.reserva = crear_reserva(
+            usuario=self.prestatario,
+            material_id=self.material.id,
+            justificacion="Práctica de fotografía",
+            fecha_inicio=self.inicio,
+            fecha_fin=self.fin,
+        )
+
+    def _iniciar_sesion(self, usuario):
+        sesion = self.client.session
+        sesion[CLAVE_SESION_USUARIO_ID] = usuario.id
+        sesion[CLAVE_SESION_ULTIMA_ACTIVIDAD] = timezone.now().isoformat()
+        sesion.save()
+
+    def test_historial_y_cola_encuentran_prestatario_sin_tildes(self):
+        self._iniciar_sesion(self.gestor)
+
+        resp_historial = self.client.get(
+            "/api/reservas/historial/",
+            {"nombre": "jesus marquez aguero"},
+        )
+        self.assertEqual(resp_historial.status_code, 200)
+        self.assertEqual(
+            [item["id"] for item in resp_historial.json()["results"]],
+            [str(self.reserva.id)],
+        )
+
+        resp_cola = self.client.get(
+            "/api/reservas/cola/",
+            {"page_confirmadas": 1, "nombre": "jesus marquez"},
+        )
+        self.assertEqual(resp_cola.status_code, 200)
+        self.assertEqual(
+            [item["id"] for item in resp_cola.json()["reservas_confirmadas"]],
+            [str(self.reserva.id)],
+        )
+
+    def test_mis_reservas_encuentra_material_sin_tildes(self):
+        self._iniciar_sesion(self.prestatario)
+
+        resp = self.client.get(
+            "/api/reservas/mis-reservas/",
+            {"nombre": "camara optica"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(
+            [item["id"] for item in resp.json()["results"]],
+            [str(self.reserva.id)],
+        )
+
+

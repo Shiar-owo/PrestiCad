@@ -1,14 +1,16 @@
 @startuml
-title Contexto: Reservas\n<b>Modelo de Dominio DDD</b>
+title Contexto: Reservas y Calendario Operativo\n<b>Modelo de Dominio DDD — PrestiCad</b>
 
 skinparam {
   shadowing false
   defaultFontSize 11
   defaultFontName "Segoe UI"
   classAttributeIconSize 0
-  linetype ortho
+  linetype polyline
   roundcorner 8
-  padding 5
+  padding 6
+  nodesep 65
+  ranksep 65
 }
 
 skinparam class<<Aggregate Root>> {
@@ -19,11 +21,30 @@ skinparam class<<Aggregate Root>> {
   BorderThickness 2
 }
 
+skinparam class<<Entity>> {
+  BackgroundColor #E1F5FE
+  BorderColor #0288D1
+  FontColor #01579B
+}
+
 skinparam class<<Value Object>> {
   BackgroundColor #FFFFFF
   BorderColor #90A4AE
   FontColor #37474F
   FontStyle italic
+}
+
+skinparam class<<Enumeration>> {
+  BackgroundColor #F3E5F5
+  BorderColor #7B1FA2
+  FontColor #4A148C
+}
+
+skinparam class<<Domain Service>> {
+  BackgroundColor #FFF3E0
+  BorderColor #E65100
+  FontColor #BF360C
+  FontStyle bold
 }
 
 skinparam note {
@@ -35,50 +56,62 @@ skinparam note {
 
 skinparam arrow {
   Color #455A64
-  FontSize 9
-  FontColor #546E7A
+  FontSize 10
+  FontColor #37474F
 }
 
 ' ============================================================
-' AGREGADOS Y OBJETOS DE VALOR
+' AGREGADOS, VALUE OBJECTS, ENUMERACIONES Y SERVICIO DE DOMINIO
 ' ============================================================
 
 class Reserva <<Aggregate Root>> {
   --
-  __ Identidad __
+  __ Identidad y Referencias por ID __
   id : UUID
-  __ Datos __
-  fechaSolicitud : DateTime
-  fechaHoraRecojo : DateTime
-  fechaLimiteRecojo : DateTime
-  fechaLimiteEspera : DateTime
-  justificacion : String
-  esExcepcion : Boolean
-  motivoRechazo : String
-  instanciaAsignadaId : UUID
-  __ Clasificacion __
-  -prioridad : PrioridadReserva
+  {field} usuario_id : Integer (ref. Usuario)
+  {field} material_id : UUID (ref. Material)
+  {field} instancia_id : UUID (ref. InstanciaMaterial, nullable)
+  {field} prestamo_id : Integer (ref. Prestamo 1:1, nullable)
+  __ Rango y Horario __
+  -rango : RangoHorarioReserva
+  justificacion : Text
+  __ Estado y Excepción __
   -estado : EstadoReserva
-  __ Metadata __
-  fechaCreacion : DateTime
-  fechaActualizacion : DateTime
-  activa : Boolean
+  es_excepcion : Boolean
+  excepcion_aprobada : Boolean
+  motivo_rechazo : Text
+  motivo_cancelacion : Text
+  aviso_cancelacion_pendiente : Boolean
+  __ Vigencias y Trazabilidad __
+  fecha_solicitud : DateTime
+  {field} fecha_limite_espera : DateTime (+72 h)
+  fecha_confirmacion : DateTime
+  {field} fecha_limite_recojo : DateTime (inicio + 30 min)
+  fecha_recojo : DateTime
+  created_at / updated_at : DateTime
   --
-  +crear(usuario, material, prioridad, justificacion) : Reserva
-  +confirmar(instanciaId) : void
-  +entrarEnEspera() : void
-  +promover(instanciaId) : void
-  +aprobarExcepcion(instanciaId) : void
+  +confirmar(instanciaId, ahora) : void
+  +aprobarExcepcion(instanciaId, ahora) : void
   +rechazar(motivo) : void
-  +expirarEspera() : void
-  +cancelarPorVencimiento() : void
-  +convertirAPrestamo() : Prestamo
-  +estaVigente() : Boolean
-  +expiro() : Boolean
-  +puedeAutopromoverse() : Boolean
+  +cancelar(motivo, conAviso) : void
+  +marcarExpirada() : void
+  +marcarConvertida(prestamoId, ahora) : void
+  +marcarAvisoVisto() : void
+  +estaVigente(ahora) : Boolean
+  +expiro(ahora) : Boolean
 }
 
-class EstadoReserva <<Value Object>> {
+class DiaNoLaborable <<Aggregate Root>> {
+  --
+  __ Identidad __
+  id : Integer
+  fecha : Date {unique}
+  {field} motivo : String(200)
+  {field} creado_por_id : Integer (ref. Usuario admin)
+  created_at : DateTime
+}
+
+enum EstadoReserva <<Enumeration>> {
   EN_ESPERA
   RESERVADA
   EXPIRADA
@@ -86,96 +119,91 @@ class EstadoReserva <<Value Object>> {
   CANCELADA
   CANCELADA_POR_VENCIMIENTO
   CONVERTIDA_EN_PRESTAMO
-  --
-  +estaActiva() : Boolean
-  +consumeInventario() : Boolean
-  +puedeAutopromoverse() : Boolean
 }
 
-class PrioridadReserva <<Value Object>> {
-  ALTA
-  MEDIA
-  BAJA
+class RangoHorarioReserva <<Value Object>> {
+  {field} fecha_inicio : DateTime (L–V, 08:00–17:30)
+  {field} fecha_fin : DateTime (L–V, 08:00–17:30)
+  __ Reglas __
+  duracion_minima = 60 min
+  duracion_maxima_pactada = 21570 min
+  tolerancia_recojo = 30 min
   --
-  +esPrioritaria() : Boolean
+  +esDiaLaborable() : Boolean
+  +dentroDeHorario() : Boolean
+  +haySolapamiento(otroRango) : Boolean
+}
+
+class ServicioGestionReservas <<Domain Service>> {
+  +crearReserva(usuario, material, rango, just) : Reserva
+  +crearReservaExcepcional(usuario, material, rango, pdfs) : Reserva
+  +aprobarExcepcion(reservaId, gestor) : Reserva
+  +autopromoverMaterial(materialId, ahora) : List
+  +expirarReservas(ahora) : Dict
+  +inhabilitarDiaYCancelarReservas(fecha, motivo, admin) : Tuple
 }
 
 ' ============================================================
 ' RELACIONES
 ' ============================================================
 
-Reserva *-- EstadoReserva
-Reserva *-- PrioridadReserva
+Reserva "1" *-- "1" EstadoReserva
+Reserva "1" *-- "1" RangoHorarioReserva
+Reserva ..> DiaNoLaborable : validada contra calendario >
+ServicioGestionReservas ..> Reserva : crea / promueve / cancela / expira >
+ServicioGestionReservas ..> DiaNoLaborable : registra / consulta >
 
 ' ============================================================
 ' REGLAS DE NEGOCIO
 ' ============================================================
 
 note top of Reserva
-  <b>RN01 - Disponibilidad</b>
-  ═══════════════════════════════════════
-  Sin instancia disponible no se rechaza:
-  la solicitud queda en "En Espera"
-  ──────────────────────────────────────
-  Una reserva confirmada o un préstamo
-  requiere una instancia física real.
-  La espera no consume inventario ni
-  garantiza disponibilidad inmediata.
+  <b>Disponibilidad por Calendario y Límites (HU06–HU08)</b>
+  ====
+  • Una reserva normal exige al menos 1 ejemplar libre en el rango
+    solicitado (con margen de 30 min frente a préstamos y otras
+    reservas); si no hay cupo en esa franja, debe elegirse otro horario.
+  • <b>Límite de reservas activas por Tier:</b> Restringido <b>2</b>,
+    Estándar <b>3</b>, Avanzado <b>5</b>.
+  • Bloqueada si el prestatario tiene préstamos vencidos.
+  • La conversión a préstamo se permite solo el día de inicio pactado,
+    conservando prestatario, material, ejemplar y garantía fija.
 end note
 
-note right of Reserva
-  <b>RN11 - Cola y Autopromoción</b>
-  ═══════════════════════════════════════
-  Orden de promoción:
-  1. Prioridad (Alta/Media/Baja)
-  2. Fecha de solicitud más antigua
-  3. Tier (Avanzado/Estándar/Restringido)
-  ──────────────────────────────────────
-  Disparadores: devolución, cancelación,
-  vencimiento, mantenimiento→disponible,
-  alta de ejemplar y revisión periódica.
-  ──────────────────────────────────────
-  Las excepciones NO se autopromueven:
-  solo las aprueba el Gestor de Almacén.
+note right of ServicioGestionReservas
+  <b>RN04 / RN08 / RN11 — Vigencia, Cola y Procesamiento</b>
+  ====
+  • <b>Reserva confirmada:</b> tolerancia de <b>30 min</b> desde
+    la hora de inicio. Si no se recoge, se cancela por vencimiento,
+    libera el ejemplar y aplica <b>-20 pts</b> de sanción.
+  • <b>Solicitud en espera:</b> vigencia máxima de <b>72 h</b>;
+    al vencer pasa a Expirada sin sanción.
+  • <b>Orden de cola:</b> primero por orden de llegada (FIFO)
+    y desempate por Tier de reputación.
+  • Proceso automático cada <b>5 min</b> para vencimientos y
+    promoción automática cuando un ejemplar vuelve a Disponible.
 end note
 
-note right of PrioridadReserva
-  <b>RN08 - Control de Concurrencia</b>
-  ═══════════════════════════════════════
-  Auto-confirmación y autopromoción
-  atómicas para evitar race conditions
-  sobre la última instancia disponible.
-  ──────────────────────────────────────
-  No se asigna una misma instancia a dos
-  reservas ni se salta el orden de cola.
+note bottom of DiaNoLaborable
+  <b>Días No Laborables y Cancelación Automática</b>
+  ====
+  • Solo el <b>Administrador</b> puede inhabilitar o rehabilitar
+    fechas (sábados y domingos están bloqueados por defecto).
+  • Al registrar un día no laborable, se cancelan automáticamente
+    <b>todas las reservas activas</b> cuyo inicio o fin caiga en
+    esa fecha <b>sin penalización</b>, se liberan sus ejemplares
+    y se muestra un aviso al prestatario en Inicio y Mis Reservas.
 end note
 
 note left of EstadoReserva
-  <b>RN04 - Vigencia</b>
-  ═══════════════════════════════════════
-  Reserva confirmada: 24 h desde
-  confirmación o aprobación.
-  Sin recojo → "Cancelada por Vencimiento",
-  libera instancia y aplica penalización.
-  ──────────────────────────────────────
-  Solicitud en espera: 72 h desde creación.
-  Al vencer → "Expirada" sin penalización.
-end note
-
-note bottom of Reserva
-  <b>RN03 / RN05 - Excepción Académica</b>
-  ═══════════════════════════════════════
-  Usuario Restringido + material de Tier
-  superior: puede solicitar reserva o
-  préstamo excepcional con documento de
-  identidad y compromiso firmado.
-  ──────────────────────────────────────
-  La garantía se registra al solicitar la
-  reserva y se reutiliza al convertirla
-  en préstamo. El Gestor valida y aprueba.
-  ──────────────────────────────────────
-  <b>RF04 / CU02 / CU05 / CU06</b>
-  Reservar, expirar y gestionar la cola.
+  <b>Excepción Académica en Reservas (HU13)</b>
+  ====
+  • Permite a Tier <b>Restringido</b> o <b>Estándar</b>
+    solicitar un material de Tier superior.
+  • Adjunta PDF de DNI + Compromiso (≤ 4 MB).
+  • Nace en Espera (máx. 72 h) y requiere
+    aprobación manual del Gestor o Admin.
+  • Al convertirse en préstamo reutiliza PDFs.
 end note
 
 @enduml

@@ -13,11 +13,11 @@ from apps.reservas.constants import (
     HORA_RESERVA_MAXIMO_FIN,
     HORA_RESERVA_MINIMO_INICIO,
     MINUTO_RESERVA_MAXIMO_FIN,
-    TOLERANCIA_RECOJO_MINUTOS,
     HORARIO_ATENCION_FIN,
     HORARIO_ATENCION_INICIO,
     MENSAJES_ERROR_RESERVA,
     MINIMO_MINUTOS_RESERVA,
+    ESTADOS_RESERVA,
 )
 from apps.reservas.models import Reserva
 from apps.reservas.services import calcular_minutos_habiles, calcular_posicion_en_cola
@@ -97,10 +97,6 @@ class CrearReservaSerializer(serializers.Serializer):
                 raise serializers.ValidationError({
                     "fecha_fin": "La reserva debe tener una duración mínima de 1 hora (60 minutos).",
                 })
-            if minutos_rango < MINIMO_MINUTOS_RESERVA + TOLERANCIA_RECOJO_MINUTOS:
-                raise serializers.ValidationError({
-                    "fecha_fin": "Debe haber al menos 1 hora entre el límite de recojo y la devolución pactada.",
-                })
         return attrs
 
 
@@ -155,6 +151,28 @@ class MotivoAccionReservaSerializer(serializers.Serializer):
         allow_blank=True,
         trim_whitespace=True,
     )
+
+
+class FiltroHistorialReservasSerializer(serializers.Serializer):
+    estado = serializers.ChoiceField(
+        choices=[("todos", "Todos"), *ESTADOS_RESERVA],
+        required=False,
+        default="todos",
+    )
+    dni = serializers.CharField(required=False, allow_blank=True, max_length=20)
+    nombre = serializers.CharField(required=False, allow_blank=True, max_length=150)
+    material = serializers.CharField(required=False, allow_blank=True, max_length=150)
+    recojo_desde = serializers.DateField(required=False)
+    recojo_hasta = serializers.DateField(required=False)
+
+    def validate(self, attrs):
+        desde = attrs.get("recojo_desde")
+        hasta = attrs.get("recojo_hasta")
+        if desde and hasta and desde > hasta:
+            raise serializers.ValidationError(
+                {"recojo_desde": "La fecha inicial no puede ser posterior a la final."}
+            )
+        return attrs
 
 
 class UsuarioResumenReservaSerializer(serializers.Serializer):
@@ -240,7 +258,13 @@ class ReservaDetalleSerializer(serializers.ModelSerializer):
     prestamo_id = serializers.IntegerField(read_only=True)
     posicion_cola = serializers.SerializerMethodField()
     garantia = serializers.SerializerMethodField()
+    penalizacion_reserva = serializers.SerializerMethodField()
     fecha_creacion = serializers.DateTimeField(source="fecha_solicitud", read_only=True)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not self.context.get("incluir_penalizacion_reserva", False):
+            self.fields.pop("penalizacion_reserva", None)
 
     class Meta:
         model = Reserva
@@ -256,6 +280,7 @@ class ReservaDetalleSerializer(serializers.ModelSerializer):
             "excepcion_aprobada",
             "motivo_rechazo",
             "motivo_cancelacion",
+            "aviso_cancelacion_pendiente",
             "fecha_solicitud",
             "fecha_creacion",
             "fecha_inicio",
@@ -266,6 +291,7 @@ class ReservaDetalleSerializer(serializers.ModelSerializer):
             "fecha_recojo",
             "posicion_cola",
             "garantia",
+            "penalizacion_reserva",
             "created_at",
             "updated_at",
         ]
@@ -294,6 +320,26 @@ class ReservaDetalleSerializer(serializers.ModelSerializer):
                 and comp_disp
             ),
             "fecha_registro": garantia.fecha_registro,
+        }
+
+    def get_penalizacion_reserva(self, obj):
+        if not self.context.get("incluir_penalizacion_reserva", False):
+            return None
+        movimientos = [
+            movimiento
+            for movimiento in getattr(
+                obj.usuario, "penalizaciones_reserva_historial", []
+            )
+            if movimiento.reserva_id == str(obj.pk)
+        ]
+        if not movimientos:
+            return None
+        puntos_perdidos = sum(abs(movimiento.puntos_delta) for movimiento in movimientos)
+        ultimo_movimiento = max(movimientos, key=lambda movimiento: (movimiento.fecha, movimiento.pk))
+        return {
+            "puntos_perdidos": puntos_perdidos,
+            "fecha": ultimo_movimiento.fecha,
+            "motivo": ultimo_movimiento.descripcion,
         }
 
 

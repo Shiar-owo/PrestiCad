@@ -254,17 +254,17 @@
 
 ### HU12 — Gestionar reputación y Tiers de acceso
 
-**Como** Sistema, **quiero** mantener el puntaje de reputación de cada usuario en el rango [-500, 500] y calcular su Tier de acceso, **para que** se controlen automáticamente los privilegios de préstamo.
+**Como** Sistema, **quiero** mantener el puntaje de reputación de cada usuario en el rango [-350, 350] y calcular su Tier de acceso, **para que** se controlen automáticamente los privilegios de préstamo.
 
 **Requisitos asociados:** RF08, RN03
 
 | # | Criterio de aceptación |
 |---|------------------------|
 | 1 | Cada usuario tiene un puntaje de reputación visible en su perfil |
-| 2 | El rango es de -500 a 500 (no se puede salir de este rango) |
-| 3 | Tier Avanzado: 201 a 500 pts → acceso total, desempate en la cola de reservas y prórrogas automáticas |
+| 2 | El rango es de -350 a 350 (no se puede salir de este rango) |
+| 3 | Tier Avanzado: 201 a 350 pts → acceso total, desempate en la cola de reservas y prórrogas automáticas |
 | 4 | Tier Estándar: -50 a 200 pts → acceso a libros y equipos estándar, margen de tolerancia |
-| 5 | Tier Restringido: -500 a -51 pts → solo materiales básicos, sin prórrogas |
+| 5 | Tier Restringido: -350 a -51 pts → solo materiales básicos, sin prórrogas |
 | 6 | El Tier se recalcula automáticamente al modificar el puntaje |
 | 7 | Los cambios de Tier surten efecto inmediato en las funcionalidades disponibles |
 

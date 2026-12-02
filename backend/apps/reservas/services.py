@@ -26,6 +26,7 @@ from apps.reservas.constants import (
     MINUTO_RESERVA_MAXIMO_FIN,
     HORAS_ESPERA,
     MENSAJES_ERROR_RESERVA,
+    MAXIMO_RESERVAS_ACTIVAS_TIER,
     MINIMO_MINUTOS_RESERVA,
     TOLERANCIA_RECOJO_MINUTOS,
 )
@@ -96,10 +97,10 @@ def _obtener_material_bloqueado(material_id):
         ) from error
 
 
-def _validar_maximo_reservas_activas(usuario_id):
-    maximo = getattr(settings, "MAXIMO_RESERVAS_ACTIVAS", 3)
+def _validar_maximo_reservas_activas(usuario):
+    maximo = MAXIMO_RESERVAS_ACTIVAS_TIER.get(usuario.reputacion_tier, 3)
     activas = Reserva.objects.filter(
-        usuario_id=usuario_id,
+        usuario_id=usuario.pk,
         estado__in=ESTADOS_ACTIVOS,
     ).count()
     if activas >= maximo:
@@ -108,6 +109,18 @@ def _validar_maximo_reservas_activas(usuario_id):
             f"{MENSAJES_ERROR_RESERVA['maximo_reservas_activas']} (máximo {maximo}).",
             status_code=409,
         )
+
+
+def _validar_sin_prestamos_vencidos(usuario_id, ahora=None):
+    from apps.prestamos.services import tiene_prestamos_vencidos
+
+    if tiene_prestamos_vencidos(usuario_id, ahora=ahora):
+        raise ReservaError(
+            "reserva",
+            MENSAJES_ERROR_RESERVA["prestamos_vencidos_pendiente"],
+            status_code=409,
+        )
+
 
 
 def _validar_justificacion(justificacion):
@@ -246,7 +259,7 @@ def _validar_horario_reserva(
     ahora=None,
 ):
     """Valida que la reserva esté dentro del horario de atención y días laborables.
-    Recojo y devolución pactados deben quedar de lunes a viernes entre 08:00 y 17:30.
+    Recojo y devolución deben quedar de lunes a viernes entre 08:00 y 17:30.
     Todos los días intermedios (incluyendo fines de semana) cuentan en el cálculo de duración."""
     ahora = ahora or timezone.now()
     if fecha_inicio is None or fecha_fin is None:
@@ -271,7 +284,7 @@ def _validar_horario_reserva(
         if not (HORA_RESERVA_MINIMO_INICIO * 60 <= minutos_dia <= HORA_RESERVA_MAXIMO_FIN * 60 + 30):
             raise ReservaError(
                 etiqueta,
-                f"El horario pactado es de {HORA_RESERVA_MINIMO_INICIO:02d}:00 a "
+                f"El horario permitido para recojo y devolución es de {HORA_RESERVA_MINIMO_INICIO:02d}:00 a "
                 f"{HORA_RESERVA_MAXIMO_FIN:02d}:{MINUTO_RESERVA_MAXIMO_FIN:02d}.",
             )
 
@@ -286,13 +299,6 @@ def _validar_horario_reserva(
         raise ReservaError(
             "fecha_fin",
             "La reserva debe tener una duración mínima de 1 hora (60 minutos).",
-        )
-
-    limite_recojo = fecha_inicio + timedelta(minutes=TOLERANCIA_RECOJO_MINUTOS)
-    if fecha_fin - limite_recojo < timedelta(minutes=MINIMO_MINUTOS_RESERVA):
-        raise ReservaError(
-            "fecha_fin",
-            "Debe haber al menos 1 hora entre el límite de recojo y la devolución pactada.",
         )
     maximo_configurado = maximo_minutos or MAXIMO_DURACION_PACTADA_MINUTOS
     maximo_efectivo = min(maximo_configurado, MAXIMO_DURACION_PACTADA_MINUTOS)
@@ -342,6 +348,7 @@ def crear_reserva(
         Usuario.objects.select_for_update().select_related("rol").get(pk=usuario.pk)
     )
     _validar_usuario_prestatario(usuario_bloqueado)
+    _validar_sin_prestamos_vencidos(usuario_bloqueado.pk, ahora=ahora)
 
     tiers_permitidos = TIERS_ACCESIBLES.get(usuario_bloqueado.reputacion_tier, ())
     if material.tier_minimo_requerido not in tiers_permitidos:
@@ -357,7 +364,7 @@ def crear_reserva(
             status_code=400,
         )
 
-    _validar_maximo_reservas_activas(usuario_bloqueado.id)
+    _validar_maximo_reservas_activas(usuario_bloqueado)
 
     instancia_elegida = None
     if instancia_id is not None:
@@ -489,6 +496,7 @@ def crear_reserva_excepcional(
         Usuario.objects.select_for_update().select_related("rol").get(pk=usuario.pk)
     )
     _validar_usuario_prestatario(usuario_bloqueado)
+    _validar_sin_prestamos_vencidos(usuario_bloqueado.pk, ahora=ahora)
     material = _obtener_material_bloqueado(material_id)
     _validar_horario_reserva(
         fecha_inicio,
@@ -509,7 +517,7 @@ def crear_reserva_excepcional(
             status_code=400,
         )
 
-    _validar_maximo_reservas_activas(usuario_bloqueado.id)
+    _validar_maximo_reservas_activas(usuario_bloqueado)
 
     if not obtener_instancias_disponibles_en_rango(
         material.id, fecha_inicio, fecha_fin, bloquear_filas=True
@@ -680,7 +688,15 @@ def expirar_reservas(*, ahora=None):
         reserva.motivo_cancelacion = MENSAJES_ERROR_RESERVA["motivo_vencimiento_recojo"]
         reserva.save(update_fields=["estado", "motivo_cancelacion", "updated_at"])
         if penalizacion > 0:
-            actualizar_reputacion(reserva.usuario, -abs(penalizacion))
+            actualizar_reputacion(
+                reserva.usuario,
+                -abs(penalizacion),
+                tipo="sancion_reserva_vencida",
+                puntos_solicitados=-abs(penalizacion),
+                reserva_id=str(reserva.id),
+                descripcion=f"Sanción por reserva expirada #{reserva.id} ({reserva.material.nombre})",
+                fecha=ahora,
+            )
         reservas_vencidas += 1
         materiales_afectados.add(reserva.material_id)
 
@@ -830,7 +846,7 @@ def consultar_mis_reservas(usuario_id):
     )
 
 
-def consultar_cola_material(material_id):
+def consultar_cola_material(material_id, *, paginar=False, incluir_cola_normal=True):
     """Devuelve el estado consolidado de la cola de un material (en espera, confirmadas y disponibles)."""
     try:
         material = Material.objects.prefetch_related("instancias").get(pk=material_id)
@@ -841,18 +857,20 @@ def consultar_cola_material(material_id):
             status_code=404,
         ) from error
 
-    en_espera_normales = list(
-        _anotar_orden_cola(
-            Reserva.objects.select_related("usuario", "material", "instancia")
-            .filter(material_id=material.id, estado="en_espera")
-            .filter(Q(es_excepcion=False) | Q(excepcion_aprobada=True))
+    en_espera_normales = []
+    if incluir_cola_normal:
+        en_espera_normales = list(
+            _anotar_orden_cola(
+                Reserva.objects.select_related("usuario", "material", "instancia")
+                .filter(material_id=material.id, estado="en_espera")
+                .filter(Q(es_excepcion=False) | Q(excepcion_aprobada=True))
+            )
         )
-    )
-    for indice, solicitud in enumerate(en_espera_normales, start=1):
-        solicitud.posicion_cola = indice
+        for indice, solicitud in enumerate(en_espera_normales, start=1):
+            solicitud.posicion_cola = indice
 
-    en_espera_excepciones = list(
-        Reserva.objects.select_related("usuario", "material", "instancia")
+    en_espera_excepciones = (
+        Reserva.objects.select_related("usuario", "material", "instancia", "garantia")
         .filter(
             material_id=material.id,
             estado="en_espera",
@@ -861,12 +879,14 @@ def consultar_cola_material(material_id):
         )
         .order_by("fecha_solicitud", "id")
     )
-    for solicitud in en_espera_excepciones:
-        solicitud.posicion_cola = None
+    if not paginar:
+        en_espera_excepciones = list(en_espera_excepciones)
+        for solicitud in en_espera_excepciones:
+            solicitud.posicion_cola = None
 
-    reservas_confirmadas = list(
-        _queryset_reservas_confirmadas_vigentes().filter(material_id=material.id)
-    )
+    reservas_confirmadas = _queryset_reservas_confirmadas_vigentes().filter(material_id=material.id)
+    if not paginar:
+        reservas_confirmadas = list(reservas_confirmadas)
     instancias_disponibles = list(
         InstanciaMaterial.objects.filter(material_id=material.id, estado="disponible")
         .order_by("codigo_ejemplar")
@@ -874,7 +894,9 @@ def consultar_cola_material(material_id):
 
     return {
         "material": material,
-        "en_espera": en_espera_normales + en_espera_excepciones,
+        "en_espera": (
+            [] if paginar else en_espera_normales + en_espera_excepciones
+        ),
         "en_espera_normales": en_espera_normales,
         "en_espera_excepciones": en_espera_excepciones,
         "reservas_confirmadas": reservas_confirmadas,
@@ -882,20 +904,22 @@ def consultar_cola_material(material_id):
     }
 
 
-def consultar_cola_general():
+def consultar_cola_general(*, paginar=False, incluir_cola_normal=True):
     """Devuelve el estado consolidado de todas las reservas (en espera y confirmadas) de todos los materiales."""
-    en_espera_normales = list(
-        _anotar_orden_cola(
-            Reserva.objects.select_related("usuario", "material", "instancia")
-            .filter(estado="en_espera")
-            .filter(Q(es_excepcion=False) | Q(excepcion_aprobada=True))
+    en_espera_normales = []
+    if incluir_cola_normal:
+        en_espera_normales = list(
+            _anotar_orden_cola(
+                Reserva.objects.select_related("usuario", "material", "instancia")
+                .filter(estado="en_espera")
+                .filter(Q(es_excepcion=False) | Q(excepcion_aprobada=True))
+            )
         )
-    )
-    for indice, solicitud in enumerate(en_espera_normales, start=1):
-        solicitud.posicion_cola = indice
+        for indice, solicitud in enumerate(en_espera_normales, start=1):
+            solicitud.posicion_cola = indice
 
-    en_espera_excepciones = list(
-        Reserva.objects.select_related("usuario", "material", "instancia")
+    en_espera_excepciones = (
+        Reserva.objects.select_related("usuario", "material", "instancia", "garantia")
         .filter(
             estado="en_espera",
             es_excepcion=True,
@@ -903,14 +927,20 @@ def consultar_cola_general():
         )
         .order_by("fecha_solicitud", "id")
     )
-    for solicitud in en_espera_excepciones:
-        solicitud.posicion_cola = None
+    if not paginar:
+        en_espera_excepciones = list(en_espera_excepciones)
+        for solicitud in en_espera_excepciones:
+            solicitud.posicion_cola = None
 
-    reservas_confirmadas = list(_queryset_reservas_confirmadas_vigentes())
+    reservas_confirmadas = _queryset_reservas_confirmadas_vigentes()
+    if not paginar:
+        reservas_confirmadas = list(reservas_confirmadas)
 
     return {
         "material": None,
-        "en_espera": en_espera_normales + en_espera_excepciones,
+        "en_espera": (
+            [] if paginar else en_espera_normales + en_espera_excepciones
+        ),
         "en_espera_normales": en_espera_normales,
         "en_espera_excepciones": en_espera_excepciones,
         "reservas_confirmadas": reservas_confirmadas,
@@ -957,30 +987,69 @@ def listar_dias_no_laborables(desde=None, hasta=None):
     return queryset
 
 
-def _contar_reservas_en_fecha(fecha_objetivo):
-    """Cuenta reservas confirmadas cuyo recojo o devolución cae en `fecha_objetivo`."""
+def _rango_dia_local(fecha_objetivo):
+    """Devuelve [inicio_dia, inicio_dia_siguiente) en la zona horaria activa."""
     from datetime import datetime, time
 
     tz = timezone.get_current_timezone()
     inicio_dia = timezone.make_aware(datetime.combine(fecha_objetivo, time(0, 0)), tz)
-    fin_dia = timezone.make_aware(datetime.combine(fecha_objetivo, time(23, 59, 59)), tz)
+    fin_exclusivo = inicio_dia + timedelta(days=1)
+    return inicio_dia, fin_exclusivo
+
+
+def _queryset_reservas_afectadas_en_fecha(fecha_objetivo):
+    """Reservas activas (confirmadas o en espera) cuyo recojo o devolución cae en `fecha_objetivo`."""
+    inicio_dia, fin_exclusivo = _rango_dia_local(fecha_objetivo)
+    return Reserva.objects.filter(
+        estado__in=ESTADOS_ACTIVOS,
+    ).filter(
+        Q(fecha_inicio__gte=inicio_dia, fecha_inicio__lt=fin_exclusivo)
+        | Q(fecha_fin__gte=inicio_dia, fecha_fin__lt=fin_exclusivo)
+    )
+
+
+def _contar_reservas_en_fecha(fecha_objetivo):
+    """Cuenta reservas activas cuyo recojo o devolución cae en `fecha_objetivo`."""
+    return _queryset_reservas_afectadas_en_fecha(fecha_objetivo).count()
+
+
+def listar_avisos_cancelacion_usuario(usuario_id):
+    """Devuelve las reservas del prestatario con aviso pendiente de cancelación por día no laborable."""
     return (
-        Reserva.objects.filter(
-            estado="reservada",
-            fecha_inicio__isnull=False,
-            fecha_fin__isnull=False,
-        )
+        Reserva.objects.select_related("usuario", "material", "instancia")
         .filter(
-            Q(fecha_inicio__range=(inicio_dia, fin_dia))
-            | Q(fecha_fin__range=(inicio_dia, fin_dia))
+            usuario_id=usuario_id,
+            estado="cancelada",
+            aviso_cancelacion_pendiente=True,
         )
-        .count()
+        .order_by("-updated_at", "-id")
     )
 
 
 @transaction.atomic
+def marcar_aviso_cancelacion_visto(*, reserva_id, usuario_id):
+    """Marca como leído el aviso de cancelación automática de una reserva del prestatario."""
+    try:
+        reserva = Reserva.objects.select_for_update().get(
+            pk=reserva_id,
+            usuario_id=usuario_id,
+        )
+    except (Reserva.DoesNotExist, ValueError, TypeError) as error:
+        raise ReservaError(
+            "reserva_id",
+            MENSAJES_ERROR_RESERVA["reserva_no_encontrada"],
+            status_code=404,
+        ) from error
+
+    if reserva.aviso_cancelacion_pendiente:
+        reserva.aviso_cancelacion_pendiente = False
+        reserva.save(update_fields=["aviso_cancelacion_pendiente", "updated_at"])
+    return reserva
+
+
+@transaction.atomic
 def crear_dia_no_laborable(*, fecha, motivo, creado_por):
-    """Inhabilita un día laborable específico (feriado, cierre, mantenimiento)."""
+    """Inhabilita un día laborable y cancela todas las reservas activas de esa fecha sin penalización (PRTCAD-256)."""
     motivo_limpio = str(motivo or "").strip()
     if not motivo_limpio:
         raise ReservaError("motivo", "El motivo de inhabilitación es obligatorio.")
@@ -1000,8 +1069,74 @@ def crear_dia_no_laborable(*, fecha, motivo, creado_por):
         motivo=motivo_limpio,
         creado_por=creado_por,
     )
-    reservas_afectadas = _contar_reservas_en_fecha(fecha)
-    return registro, reservas_afectadas
+
+    reservas_afectadas = list(
+        _queryset_reservas_afectadas_en_fecha(fecha)
+        .select_for_update(of=("self",))
+        .select_related("usuario", "material", "instancia")
+        .order_by("fecha_inicio", "fecha_solicitud", "id")
+    )
+
+    motivo_cancelacion = (
+        f"Cancelada automáticamente porque el {fecha.strftime('%d/%m/%Y')} fue declarado "
+        f"día no laborable ({motivo_limpio}). Sin penalización de reputación."
+    )
+    instancias_a_revisar = set()
+    materiales_afectados = set()
+    detalle_canceladas = []
+
+    for reserva in reservas_afectadas:
+        estado_anterior = reserva.estado
+        if reserva.instancia_id:
+            instancias_a_revisar.add(reserva.instancia_id)
+        materiales_afectados.add(reserva.material_id)
+
+        reserva.estado = "cancelada"
+        reserva.motivo_cancelacion = motivo_cancelacion
+        reserva.aviso_cancelacion_pendiente = True
+        reserva.save(
+            update_fields=[
+                "estado",
+                "motivo_cancelacion",
+                "aviso_cancelacion_pendiente",
+                "updated_at",
+            ]
+        )
+
+        detalle_canceladas.append(
+            {
+                "id": str(reserva.id),
+                "estado_anterior": estado_anterior,
+                "usuario_nombre": f"{reserva.usuario.nombre} {reserva.usuario.apellido}".strip(),
+                "usuario_dni": reserva.usuario.dni,
+                "material_nombre": reserva.material.nombre,
+                "fecha_inicio": reserva.fecha_inicio.isoformat() if reserva.fecha_inicio else None,
+                "fecha_fin": reserva.fecha_fin.isoformat() if reserva.fecha_fin else None,
+            }
+        )
+
+    for instancia_id in sorted(instancias_a_revisar, key=str):
+        tiene_otra_confirmada = Reserva.objects.filter(
+            instancia_id=instancia_id,
+            estado="reservada",
+        ).exists()
+        if tiene_otra_confirmada:
+            continue
+        try:
+            instancia_obj = InstanciaMaterial.objects.select_for_update().get(pk=instancia_id)
+            if instancia_obj.estado == "reservado":
+                servicios_inventario.liberar_instancia_reservada(
+                    instancia_id,
+                    estado_final="disponible",
+                    disparar_autopromocion=False,
+                )
+        except (InstanciaMaterial.DoesNotExist, servicios_inventario.InventarioError):
+            pass
+
+    for material_id in sorted(materiales_afectados, key=str):
+        transaction.on_commit(lambda mid=material_id: autopromover_material(mid))
+
+    return registro, len(detalle_canceladas), detalle_canceladas
 
 
 @transaction.atomic

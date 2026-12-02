@@ -5,6 +5,7 @@ evidencia auditable: datos del préstamo, actores, tipo de daño, elementos
 dañados contrastados con el checklist inicial y la sanción aplicada.
 """
 from io import BytesIO
+from xml.sax.saxutils import escape
 
 from django.utils import timezone
 from reportlab.lib import colors
@@ -205,6 +206,25 @@ def generar_reporte_dano(devolucion):
             ),
         ),
     ]
+    justificacion_retraso = (
+        devolucion.justificacion_tardanza
+        or str(resultado.get("justificacion_tardanza", "") or "").strip()
+    )
+    if justificacion_retraso or devolucion.tardanza_justificada:
+        etiqueta_exoneracion = (
+            " (deducción por tardanza exonerada)"
+            if devolucion.tardanza_justificada
+            else ""
+        )
+        datos_prestamo.append(
+            (
+                Paragraph("Justificación de retraso", estilos["celda_negrita"]),
+                Paragraph(
+                    f"{escape(justificacion_retraso or 'Sin detalle')}{etiqueta_exoneracion}",
+                    estilos["celda"],
+                ),
+            )
+        )
     historia.append(
         _tabla(datos_prestamo, [4.5 * cm, 12.3 * cm], estilos)
     )

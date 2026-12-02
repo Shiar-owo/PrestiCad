@@ -2,6 +2,9 @@
 import json
 
 from django.http import JsonResponse
+from django.db.models import Count, Exists, OuterRef, Q, Subquery, Sum, Value
+from django.db.models.functions import Coalesce
+from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
 from django.views.decorators.http import require_GET
@@ -10,11 +13,13 @@ from rest_framework.generics import ListCreateAPIView, RetrieveUpdateAPIView
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from apps.compartido.pagination import PaginacionEstandar
+from apps.compartido.busqueda import expresion_nombre_completo, normalizar_termino
 from rest_framework.views import APIView
 
 from apps.usuarios import services
 from apps.usuarios.authentication import AutenticacionSesionUsuario
-from apps.usuarios.models import Usuario
+from apps.usuarios.models import TransaccionReputacion, Usuario
 from apps.usuarios.permissions import EsAdministrador, EsGestorAlmacen
 from apps.usuarios.serializers import (
     ActualizarPerfilSerializer,
@@ -52,6 +57,9 @@ class SesionActualView(APIView):
             "estado": usuario.estado,
             "reputacion_tier": usuario.reputacion_tier,
             "reputacion_puntaje": usuario.reputacion_puntaje,
+            "reputacion_puntos_ganados_semana": services.calcular_puntos_ganados_semana_actual(usuario),
+            "reputacion_tope_semanal": services.MAXIMO_PUNTOS_SEMANALES_TIER.get(usuario.reputacion_tier, 60),
+            **services.obtener_limites_prestatario(usuario),
             "foto_perfil": usuario.foto_perfil,
         }, context={"request": request}).data)
 
@@ -87,6 +95,9 @@ class AuthLoginView(APIView):
                 "estado": usuario.estado,
                 "reputacion_tier": usuario.reputacion_tier,
                 "reputacion_puntaje": usuario.reputacion_puntaje,
+                "reputacion_puntos_ganados_semana": services.calcular_puntos_ganados_semana_actual(usuario),
+                "reputacion_tope_semanal": services.MAXIMO_PUNTOS_SEMANALES_TIER.get(usuario.reputacion_tier, 60),
+                **services.obtener_limites_prestatario(usuario),
                 "foto_perfil": usuario.foto_perfil,
             }, context={"request": request}).data,
         }, status=status.HTTP_200_OK)
@@ -99,7 +110,67 @@ class AuthLogoutView(APIView):
 
 
 class UsuarioListCreateView(ListCreateAPIView):
-    queryset = Usuario.objects.select_related("rol").all()
+    queryset = Usuario.objects.select_related("rol").all().order_by("nombre", "apellido", "id")
+    pagination_class = PaginacionEstandar
+
+    def get_queryset(self):
+        from apps.prestamos.constants import ESTADOS_QUE_OCUPAN_UNIDAD
+        from apps.prestamos.models import Prestamo
+        from apps.reservas.constants import ESTADOS_ACTIVOS
+        from apps.usuarios.services import obtener_inicio_semana_operativa
+
+        ahora = timezone.now()
+        puntos_semana = (
+            TransaccionReputacion.objects.filter(
+                usuario_id=OuterRef("pk"),
+                fecha__gte=obtener_inicio_semana_operativa(ahora),
+                puntos_delta__gt=0,
+            )
+            .order_by()
+            .values("usuario_id")
+            .annotate(total=Sum("puntos_delta"))
+            .values("total")[:1]
+        )
+        prestamos_vencidos_subquery = Prestamo.objects.filter(
+            usuario_id=OuterRef("pk"),
+        ).filter(
+            Q(estado="vencido") | Q(estado="activo", fecha_limite__lt=ahora)
+        )
+        queryset = super().get_queryset().annotate(
+            prestamos_activos_total=Count(
+                "prestamos",
+                filter=Q(prestamos__estado__in=ESTADOS_QUE_OCUPAN_UNIDAD),
+                distinct=True,
+            ),
+            reservas_activas_total=Count(
+                "reservas",
+                filter=Q(reservas__estado__in=ESTADOS_ACTIVOS),
+                distinct=True,
+            ),
+            puntos_ganados_semana_total=Coalesce(Subquery(puntos_semana), Value(0)),
+            tiene_prestamos_vencidos_flag=Exists(prestamos_vencidos_subquery),
+        )
+        q = self.request.query_params.get("q", "").strip()
+        if q:
+            queryset = queryset.annotate(nombre_completo_normalizado=expresion_nombre_completo())
+            queryset = queryset.filter(nombre_completo_normalizado__contains=normalizar_termino(q))
+
+        rol = self.request.query_params.get("rol", "").strip()
+        if rol:
+            queryset = queryset.filter(rol__nombre=rol)
+
+        reputacion_tier = self.request.query_params.get("reputacion_tier", "").strip()
+        if reputacion_tier:
+            queryset = queryset.filter(
+                rol__nombre="prestatario",
+                reputacion_tier=reputacion_tier,
+            )
+
+        tipo = self.request.query_params.get("tipo", "").strip()
+        if tipo:
+            queryset = queryset.filter(tipo=tipo)
+
+        return queryset
 
     def get_serializer_class(self):
         if self.request.method == "POST":
@@ -133,7 +204,20 @@ class PerfilElegibilidadPrestamoView(APIView):
         usuario = Usuario.objects.select_related("rol").filter(dni=dni).first()
         if usuario is None:
             return Response({"detail": "No existe un usuario registrado con ese DNI."}, status=404)
-        return Response(PerfilElegibilidadPrestamoSerializer(usuario).data)
+
+        datos = dict(PerfilElegibilidadPrestamoSerializer(usuario).data)
+        from apps.prestamos.constants import MAXIMO_PRESTAMOS_ACTIVOS_TIER
+        from apps.prestamos.services import (
+            contar_prestamos_activos_usuario,
+            obtener_materiales_prestados_usuario,
+            tiene_prestamos_vencidos,
+        )
+
+        datos["prestamos_activos"] = contar_prestamos_activos_usuario(usuario.pk)
+        datos["maximo_prestamos_activos"] = MAXIMO_PRESTAMOS_ACTIVOS_TIER.get(usuario.reputacion_tier, 3)
+        datos["tiene_prestamos_vencidos"] = tiene_prestamos_vencidos(usuario.pk)
+        datos["materiales_prestados_ids"] = obtener_materiales_prestados_usuario(usuario.pk)
+        return Response(datos)
 
 
 class UsuarioRolView(RetrieveUpdateAPIView):

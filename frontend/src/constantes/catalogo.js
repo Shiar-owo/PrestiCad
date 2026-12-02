@@ -14,7 +14,8 @@ export const ETIQUETAS_ESTADO = {
   prestado: 'Prestado',
 }
 
-export const UMBRAL_PRECIO_ALTO_VALOR = 200
+export const UMBRAL_PRECIO_ALTO_VALOR = 400
+export const UMBRAL_PRECIO_TIER_RESTRINGIDO = 100
 
 export function esMaterialAltoValor(material) {
   if (material?.precio !== null && material?.precio !== undefined && material?.precio !== '') {
@@ -28,6 +29,12 @@ export const ETIQUETAS_TIER = {
   avanzado: 'Avanzado',
   estandar: 'Estándar',
   restringido: 'Restringido',
+}
+
+export const MAXIMO_ACTIVOS_POR_TIER = {
+  restringido: 2,
+  estandar: 3,
+  avanzado: 5,
 }
 
 export const OPCIONES_TIPO = Object.entries(ETIQUETAS_TIPO).map(([valor, etiqueta]) => ({
@@ -49,6 +56,18 @@ export const OPCIONES_TIER = [
 export const OPCIONES_FILTRO_CATEGORIA = [
   { valor: '', etiqueta: 'Todas las categorías' },
   ...OPCIONES_TIPO,
+]
+
+export const OPCIONES_FILTRO_TIPO = [
+  { valor: '', etiqueta: 'Todos los tipos' },
+  ...OPCIONES_TIPO,
+]
+
+export const OPCIONES_FILTRO_TIER = [
+  { valor: '', etiqueta: 'Todos los tiers' },
+  { valor: 'restringido', etiqueta: ETIQUETAS_TIER.restringido },
+  { valor: 'estandar', etiqueta: ETIQUETAS_TIER.estandar },
+  { valor: 'avanzado', etiqueta: ETIQUETAS_TIER.avanzado },
 ]
 
 export const OPCIONES_FILTRO_ESTADO = [

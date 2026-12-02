@@ -1,22 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import {
-  AlertTriangle,
   ArrowLeft,
   CheckCircle2,
   Clock,
   IdCard,
   Package,
+  Search,
   Shield,
   User,
 } from 'lucide-react'
 
 import { api, ErrorApi } from '../api/client'
 import {
-  ayudaRangoDuracion,
   mapearErroresFotoChecklist,
   obtenerElementosSinFoto,
   obtenerFechaMaximaFinPrestamo,
+  obtenerMinutosMaximosMaterial,
+  tieneMaterialActualmentePrestado,
   validarFormularioPrestamo,
 } from '../validacionesPrestamo'
 import useTituloPagina from '../hooks/useTituloPagina'
@@ -39,8 +40,8 @@ import {
 } from '../constantes/garantia'
 import { esMaterialAltoValor } from '../constantes/catalogo'
 import {
+  DURACION_MAXIMA_PRESTAMO_DIAS,
   TAMANO_MAXIMO_FOTO_CHECKLIST_MB,
-  formatearDuracionMinutos,
 } from '../constantes/checklistPrestamo'
 import { construirSolicitudPrestamo } from '../prestamos/solicitudPrestamo'
 import { validarTamanoSolicitud } from '../prestamos/tamanoSolicitud'
@@ -99,6 +100,32 @@ function fechaLegible(valor) {
   return valor ? formatearFechaReserva(valor) : ''
 }
 
+function formatearDuracionCompacta(minutos) {
+  const total = Math.floor(Number(minutos))
+  if (!Number.isFinite(total) || total <= 0) return '—'
+  const dias = Math.floor(total / 1440)
+  const horas = Math.floor((total % 1440) / 60)
+  const resto = total % 60
+  return [dias && `${dias} d`, horas && `${horas} h`, resto && `${resto} min`]
+    .filter(Boolean)
+    .join(' ')
+}
+
+function ayudaPlazoCompacta(material) {
+  const maximo = obtenerMinutosMaximosMaterial(material)
+  return `Mín. 1 h (60 min) · Máx. del material: ${formatearDuracionCompacta(maximo)}.`
+}
+
+function agregarFechaLimiteMaterial(mensaje, fechaInicio, material) {
+  if (!mensaje?.includes('supera el máximo permitido para este material')) return mensaje
+  const inicio = new Date(fechaInicio)
+  if (Number.isNaN(inicio.getTime())) return mensaje
+  const limite = new Date(
+    inicio.getTime() + obtenerMinutosMaximosMaterial(material) * 60 * 1000,
+  )
+  return `${mensaje}\nFecha y hora límite de devolución para este material: ${fechaLegible(limite)}.`
+}
+
 function fechaParaCalendario(valor = new Date()) {
   const fecha = new Date(valor)
   if (Number.isNaN(fecha.getTime())) return ''
@@ -111,16 +138,23 @@ function calcularMinutosEntreFechas(inicio, fin) {
   return calcularMinutosHabilesReserva(inicio, fin)
 }
 
+function normalizarBusqueda(valor) {
+  return String(valor || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLocaleLowerCase('es')
+}
+
 const OPCIONES_MATERIAL = (materiales) => [
   { valor: '', etiqueta: 'Selecciona un material' },
   ...materiales.map((material) => ({
     valor: String(material.id),
-    etiqueta: `${material.nombre} — Código de Material: ${material.codigo_material || material.codigo_inventario} (${material.unidades_disponibles} libres ahora${Number(material.resumen_instancias?.reservado) > 0 ? `, ${material.resumen_instancias.reservado} con reservas futuras` : ''})`,
+    etiqueta: `${material.nombre} — Código de Material: ${material.codigo_material || material.codigo_inventario} (${material.unidades_disponibles} ejemplares disponibles ahora${Number(material.resumen_instancias?.reservado) > 0 ? `, ${material.resumen_instancias.reservado} con reservas futuras` : ''})`,
   })),
 ]
 
 function RegistrarPrestamo() {
-  useTituloPagina('Registrar entrega')
+  useTituloPagina('Registrar préstamo')
   const navigate = useNavigate()
   const { diasNoLaborables } = useDiasNoLaborables()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -129,6 +163,9 @@ function RegistrarPrestamo() {
   const esConversionFija = Boolean(reservaIdInicial && searchParams.get('reservaId'))
 
   const [materiales, setMateriales] = useState([])
+  const [busquedaMaterial, setBusquedaMaterial] = useState('')
+  const [sugerenciasMaterialAbiertas, setSugerenciasMaterialAbiertas] = useState(false)
+  const [busquedaNombre, setBusquedaNombre] = useState('')
   const [instancias, setInstancias] = useState([])
   const [reservasConfirmadas, setReservasConfirmadas] = useState([])
   const [reservaFija, setReservaFija] = useState(null)
@@ -165,8 +202,51 @@ function RegistrarPrestamo() {
   const [elementosSinFoto, setElementosSinFoto] = useState(null)
   const [advertenciaFechaHoraReserva, setAdvertenciaFechaHoraReserva] = useState(false)
   const referenciaFormulario = useRef(null)
+  const referenciaBusquedaMaterial = useRef(null)
   const referenciasFotos = useRef([])
   const urlsTemporales = useRef(new Set())
+
+  const reservaSeleccionada = useMemo(
+    () => esConversionFija
+      ? reservaFija
+      : reservasConfirmadas.find(
+        (r) => String(r.id) === String(formulario.reservaId),
+      ) || null,
+    [esConversionFija, reservaFija, reservasConfirmadas, formulario.reservaId],
+  )
+
+  const sugerenciasMaterial = useMemo(() => {
+    const termino = normalizarBusqueda(busquedaMaterial.trim())
+    if (!termino) return []
+    return materiales
+      .filter((material) => (
+        normalizarBusqueda(material.nombre).includes(termino)
+        || normalizarBusqueda(material.codigo_material || material.codigo_inventario).includes(termino)
+      ))
+      .slice(0, 8)
+  }, [materiales, busquedaMaterial])
+
+  useEffect(() => {
+    function manejarClickFuera(evento) {
+      if (
+        referenciaBusquedaMaterial.current &&
+        !referenciaBusquedaMaterial.current.contains(evento.target)
+      ) {
+        setSugerenciasMaterialAbiertas(false)
+      }
+    }
+
+    function manejarTecla(evento) {
+      if (evento.key === 'Escape') setSugerenciasMaterialAbiertas(false)
+    }
+
+    document.addEventListener('mousedown', manejarClickFuera)
+    document.addEventListener('keydown', manejarTecla)
+    return () => {
+      document.removeEventListener('mousedown', manejarClickFuera)
+      document.removeEventListener('keydown', manejarTecla)
+    }
+  }, [])
 
   useEffect(() => () => {
     urlsTemporales.current.forEach((url) => URL.revokeObjectURL(url))
@@ -205,7 +285,7 @@ function RegistrarPrestamo() {
         setErrorReservaConversion(
           fallo instanceof ErrorApi && fallo.datos?.detail
             ? fallo.datos.detail
-            : 'No se pudo validar la reserva para la entrega. Vuelve a Cola de reservas e inténtalo nuevamente.',
+            : 'No se pudo validar la reserva para la entrega. Vuelve a Reservas e inténtalo nuevamente.',
         )
       })
       .finally(() => {
@@ -267,15 +347,6 @@ function RegistrarPrestamo() {
     return () => { vigente = false }
   }, [formulario.dni, reservaIdInicial])
 
-  const reservaSeleccionada = useMemo(
-    () => esConversionFija
-      ? reservaFija
-      : reservasConfirmadas.find(
-        (r) => String(r.id) === String(formulario.reservaId),
-      ) || null,
-    [esConversionFija, reservaFija, reservasConfirmadas, formulario.reservaId],
-  )
-
   const opcionesReservas = useMemo(() => {
     const lista = [...reservasConfirmadas]
     if (reservaFija && !lista.some((r) => String(r.id) === String(reservaFija.id))) {
@@ -315,7 +386,7 @@ function RegistrarPrestamo() {
         }
       })
       .catch(() => {
-        if (!cancelado) setErrorInstancias('No se pudieron cargar las instancias disponibles.')
+        if (!cancelado) setErrorInstancias('No se pudieron cargar los ejemplares disponibles.')
       })
       .finally(() => {
         if (!cancelado) setCargandoInstancias(false)
@@ -331,10 +402,7 @@ function RegistrarPrestamo() {
     setError('')
     try {
       const resultado = await api.get('/materiales/')
-      setMateriales(resultado.filter((material) => (
-        (material.estado === 'disponible' && Number(material.unidades_disponibles) > 0) ||
-        (material.estado === 'reservado' && Number(material.resumen_instancias?.reservado) > 0)
-      )))
+      setMateriales(Array.isArray(resultado) ? resultado : [])
     } catch {
       setError('No se pudo cargar el inventario disponible.')
     } finally {
@@ -371,17 +439,34 @@ function RegistrarPrestamo() {
   const excepcionActiva = Boolean(
     reservaSeleccionada?.es_excepcion || (puedeSolicitarExcepcion && formulario.esExcepcion),
   )
+  const mostrarControlExcepcion = Boolean(
+    reservaSeleccionada?.es_excepcion || puedeSolicitarExcepcion,
+  )
   const garantiaReutilizada = Boolean(reservaSeleccionada?.garantia?.garantia_completa)
   const requiereGarantia = Boolean(
     excepcionActiva || esMaterialAltoValor(materialSeleccionado),
   )
   const verificacionPendiente = /^\d{8}$/.test(formulario.dni.trim())
     && (consultandoPerfil || !perfilVerificadoActual && !errorPerfil)
+  const cupoPrestamosAlcanzado = Boolean(
+    perfilVerificadoActual
+    && typeof perfilVerificadoActual.prestamos_activos === 'number'
+    && typeof perfilVerificadoActual.maximo_prestamos_activos === 'number'
+    && perfilVerificadoActual.prestamos_activos >= perfilVerificadoActual.maximo_prestamos_activos,
+  )
+  const tienePrestamosVencidos = Boolean(perfilVerificadoActual?.tiene_prestamos_vencidos)
+  const yaTieneMaterialPrestado = tieneMaterialActualmentePrestado(
+    perfilVerificadoActual,
+    materialSeleccionado,
+  )
   const bloqueadoPorElegibilidad = Boolean(
-    materialSeleccionado && /^\d{8}$/.test(formulario.dni.trim())
+    /^\d{8}$/.test(formulario.dni.trim())
     && (
       verificacionPendiente || errorPerfil || !perfilVerificadoActual || !perfilHabilitado
-      || (!tierCumple && !excepcionActiva)
+      || (materialSeleccionado && !tierCumple && !excepcionActiva)
+      || cupoPrestamosAlcanzado
+      || tienePrestamosVencidos
+      || yaTieneMaterialPrestado
     ),
   )
   const bloqueadoPorReservaConversion = esConversionFija && (
@@ -392,6 +477,8 @@ function RegistrarPrestamo() {
     const reserva = reservasConfirmadas.find(
       (r) => String(r.id) === String(nuevoReservaId),
     )
+    setBusquedaMaterial(reserva?.material?.nombre || '')
+    setSugerenciasMaterialAbiertas(false)
     if (reserva) {
       if (reserva.fecha_inicio && reserva.fecha_fin) {
         setFechaInicioPrestamo(fechaParaCalendario(reserva.fecha_inicio))
@@ -413,6 +500,8 @@ function RegistrarPrestamo() {
         materialId: '',
         instanciaId: '',
         esExcepcion: false,
+        documentoIdentidad: null,
+        compromisoResponsabilidad: null,
       }))
     }
     setErrores((actual) => ({
@@ -472,6 +561,18 @@ function RegistrarPrestamo() {
     }
     setError('')
     setPrestamoCreado(null)
+  }
+
+  function manejarBusquedaMaterial(valor) {
+    setBusquedaMaterial(valor)
+    setSugerenciasMaterialAbiertas(Boolean(valor.trim()))
+    if (formulario.materialId) actualizar('materialId', '')
+  }
+
+  function seleccionarMaterial(material) {
+    setBusquedaMaterial(material.nombre)
+    setSugerenciasMaterialAbiertas(false)
+    actualizar('materialId', String(material.id))
   }
 
   function actualizarChecklist(indice, campo, valor) {
@@ -566,6 +667,7 @@ function RegistrarPrestamo() {
       compromisoResponsabilidad: formulario.compromisoResponsabilidad,
       esExcepcion: excepcionActiva,
       garantiaReutilizada,
+      yaTieneMaterialPrestado,
       fechaFin: duracionBloqueadaPorReserva ? null : fechaFinPrestamo,
       diasNoLaborables,
     }
@@ -576,7 +678,9 @@ function RegistrarPrestamo() {
     const fotosFaltantes = obtenerElementosSinFoto(formulario.checklist)
     setElementosSinFoto(fotosFaltantes.length > 0 ? fotosFaltantes : null)
     if (Object.keys(validacion).length > 0) {
-      const mensajes = listarMensajesError(validacion)
+      const mensajes = listarMensajesError(validacion).map((mensaje) => (
+        agregarFechaLimiteMaterial(mensaje, fechaInicioPrestamo, materialSeleccionado)
+      ))
       if (mensajes.length) {
         setErrorConfirmacion([...new Set(mensajes)].join('\n'))
       }
@@ -626,6 +730,7 @@ function RegistrarPrestamo() {
       const erroresApi = errorApi instanceof ErrorApi ? errorApi.datos : null
       const camposApi = {
         dni_prestatario: 'dni',
+        material_id: 'material',
         instancia_id: 'instancia_id',
         fecha_fin: 'dias',
         tiempo_prestamo_minutos: 'dias',
@@ -651,11 +756,19 @@ function RegistrarPrestamo() {
         const mensajes = [
           ...Object.values(erroresDeCampo),
           ...Object.values(erroresFotosApi),
-        ]
+        ].map((mensaje) => agregarFechaLimiteMaterial(
+          mensaje,
+          fechaInicioPrestamo,
+          materialSeleccionado,
+        ))
         setErrorConfirmacion([...new Set(mensajes)].join('\n') || mensajeApi(errorApi))
         enfocarPrimerError()
       } else {
-        setErrorConfirmacion(mensajeApi(errorApi))
+        setErrorConfirmacion(agregarFechaLimiteMaterial(
+          mensajeApi(errorApi),
+          fechaInicioPrestamo,
+          materialSeleccionado,
+        ))
       }
     } finally {
       setGuardando(false)
@@ -668,7 +781,7 @@ function RegistrarPrestamo() {
       <div className="rounded-2xl border border-borde bg-fondo p-6 sm:p-8 shadow-xs space-y-8">
         <header className="flex flex-col gap-1 border-b border-borde/70 pb-5">
           <h2 id="titulo-registro-prestamo" className="text-2xl font-bold tracking-tight text-texto">
-            Registrar entrega de préstamo
+            Registrar entrega del préstamo
           </h2>
           <p className="text-sm text-texto-suave">
             Verifica la identidad, reputación institucional y ejemplar asignado antes de confirmar la entrega física.
@@ -714,7 +827,7 @@ function RegistrarPrestamo() {
 
         {!cargando && materiales.length === 0 && !reservaSeleccionada && (
           <div className="rounded-xl border border-borde bg-superficie-alta/50 p-4 text-sm text-texto-suave">
-            No hay materiales con unidades libres para préstamo directo en este momento. Si el prestatario cuenta con una <strong>reserva confirmada</strong> vigente, ingresa su DNI para convertirla en préstamo.
+            No hay ejemplares disponibles para préstamo directo en este momento. Si el prestatario cuenta con una <strong>reserva confirmada</strong> vigente, ingresa su DNI para convertirla en préstamo.
           </div>
         )}
 
@@ -734,7 +847,10 @@ function RegistrarPrestamo() {
                 <SelectorPrestatario
                   etiqueta="DNI del prestatario"
                   valor={formulario.dni}
-                  onCambio={(valor) => actualizar('dni', valor)}
+                  onCambio={(valor) => {
+                    setBusquedaNombre('')
+                    actualizar('dni', valor)
+                  }}
                   error={errores.dni}
                   ayuda={reservaSeleccionada || esConversionFija
                     ? 'DNI vinculado a la reserva seleccionada.'
@@ -743,8 +859,25 @@ function RegistrarPrestamo() {
                   requerido
                 />
 
+                {!reservaSeleccionada && !esConversionFija && (
+                  <SelectorPrestatario
+                    modo="nombre"
+                    etiqueta="Buscar prestatario por nombre"
+                    valor={busquedaNombre}
+                    onCambio={(valor) => {
+                      setBusquedaNombre(valor)
+                      actualizar('dni', '')
+                    }}
+                    onSeleccionar={(prestatario) => {
+                      setBusquedaNombre(prestatario.nombre_completo)
+                      actualizar('dni', prestatario.dni)
+                    }}
+                    ayuda="Escribe el nombre y selecciona a la persona; se usará su DNI para verificar su elegibilidad."
+                  />
+                )}
+
                 {esConversionFija && reservaSeleccionada ? (
-                  <div className="rounded-xl border border-marca-300 bg-marca-50/50 p-4 space-y-2.5 shadow-xs dark:border-marca-800 dark:bg-marca-950/30">
+                  <div className="rounded-xl border border-marca-300 bg-marca-50/50 p-4 space-y-2.5 shadow-xs dark:border-marca-700 dark:bg-superficie-alta">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-marca-200/60 pb-2 dark:border-marca-800/60">
                       <span className="block text-xs font-bold uppercase tracking-wider text-marca-900 dark:text-marca-200">
                         Reserva confirmada vinculada
@@ -822,7 +955,11 @@ function RegistrarPrestamo() {
                 {perfilVerificadoActual && (
                   <div
                     className={`rounded-xl border p-4 text-sm space-y-3 shadow-xs ${
-                      perfilHabilitado && (!materialSeleccionado || tierCumple || puedeSolicitarExcepcion)
+                      perfilHabilitado
+                      && !tienePrestamosVencidos
+                      && !cupoPrestamosAlcanzado
+                      && !yaTieneMaterialPrestado
+                      && (!materialSeleccionado || tierCumple || puedeSolicitarExcepcion)
                         ? 'border-marca-300 bg-marca-500/20 dark:border-marca-700/60 dark:bg-marca-500/25'
                         : 'border-red-300 bg-red-500/20 dark:border-red-700/60 dark:bg-red-500/25'
                     }`}
@@ -867,9 +1004,38 @@ function RegistrarPrestamo() {
                             <span>Reputación:</span>
                             <strong className="font-bold text-texto">{perfilVerificadoActual.reputacion_puntaje} pts</strong>
                           </span>
+                          {typeof perfilVerificadoActual.prestamos_activos === 'number' && (
+                            <>
+                              <span aria-hidden="true" className="text-borde">·</span>
+                              <span className="inline-flex items-center gap-1">
+                                <span>Préstamos activos:</span>
+                                <strong className={`font-bold ${cupoPrestamosAlcanzado ? 'text-red-700 dark:text-red-400' : 'text-texto'}`}>
+                                  {perfilVerificadoActual.prestamos_activos} / {perfilVerificadoActual.maximo_prestamos_activos ?? 3}
+                                </strong>
+                              </span>
+                            </>
+                          )}
                         </div>
                       </div>
                     </div>
+
+                    {tienePrestamosVencidos && (
+                      <div className="rounded-lg bg-red-100 p-3 border border-red-300 text-red-900 dark:bg-red-950/50 dark:border-red-800 dark:text-red-200 text-xs font-semibold">
+                        ⚠️ El usuario tiene préstamos vencidos pendientes de devolución. El registro de nuevos préstamos está bloqueado por morosidad.
+                      </div>
+                    )}
+
+                    {cupoPrestamosAlcanzado && !tienePrestamosVencidos && (
+                      <div className="rounded-lg bg-amber-100 p-3 border border-amber-300 text-amber-900 dark:bg-amber-950/50 dark:border-amber-800 dark:text-amber-200 text-xs font-semibold">
+                        ⚠️ El usuario ha alcanzado su cupo máximo de préstamos activos ({perfilVerificadoActual.prestamos_activos} de {perfilVerificadoActual.maximo_prestamos_activos}). Debe devolver préstamos anteriores antes de recibir uno nuevo.
+                      </div>
+                    )}
+
+                    {yaTieneMaterialPrestado && !tienePrestamosVencidos && !cupoPrestamosAlcanzado && (
+                      <div className="rounded-lg bg-amber-100 p-3 border border-amber-300 text-amber-900 dark:bg-amber-950/50 dark:border-amber-800 dark:text-amber-200 text-xs font-semibold">
+                        ⚠️ El prestatario ya tiene un ejemplar en préstamo de este material. Solo se permite un ejemplar del mismo material por usuario a la vez.
+                      </div>
+                    )}
 
                     {!perfilHabilitado && (
                       <p className="font-bold text-red-700 dark:text-red-300 text-sm pt-2.5 border-t border-red-300/60 dark:border-red-700/50">
@@ -906,24 +1072,111 @@ function RegistrarPrestamo() {
                   </h3>
                 </div>
 
-                <Campo
-                  etiqueta="Material del inventario"
-                  opciones={
-                    reservaSeleccionada?.material &&
-                    !materiales.some((m) => String(m.id) === String(reservaSeleccionada.material.id))
-                      ? OPCIONES_MATERIAL([reservaSeleccionada.material, ...materiales])
-                      : OPCIONES_MATERIAL(materiales)
-                  }
-                  valor={formulario.materialId}
-                  onCambio={(evento) => actualizar('materialId', evento.target.value)}
-                  error={errores.material}
-                  deshabilitado={Boolean(reservaSeleccionada)}
-                  requerido
-                />
+                {reservaSeleccionada ? (
+                  <Campo
+                    etiqueta="Material del inventario"
+                    opciones={
+                      !materiales.some((m) => String(m.id) === String(reservaSeleccionada.material?.id))
+                        ? OPCIONES_MATERIAL([reservaSeleccionada.material, ...materiales])
+                        : OPCIONES_MATERIAL(materiales)
+                    }
+                    valor={formulario.materialId}
+                    onCambio={(evento) => actualizar('materialId', evento.target.value)}
+                    error={errores.material}
+                    deshabilitado
+                    requerido
+                  />
+                ) : (
+                  <div className="relative" ref={referenciaBusquedaMaterial}>
+                    <label
+                      htmlFor="buscar-material-prestamo"
+                      className="block text-sm font-semibold text-texto"
+                    >
+                      Material del inventario <span aria-hidden="true" className="text-error">*</span>
+                    </label>
+                    <div className="relative mt-1">
+                      <Search
+                        aria-hidden="true"
+                        className="pointer-events-none absolute left-3 top-2.5 size-4 text-texto-suave"
+                      />
+                      <input
+                        id="buscar-material-prestamo"
+                        type="search"
+                        value={busquedaMaterial}
+                        onChange={(evento) => manejarBusquedaMaterial(evento.target.value)}
+                        onFocus={() => setSugerenciasMaterialAbiertas(Boolean(busquedaMaterial.trim()))}
+                        placeholder="Escribe el nombre o código del material…"
+                        role="combobox"
+                        aria-autocomplete="list"
+                        aria-expanded={sugerenciasMaterialAbiertas && sugerenciasMaterial.length > 0}
+                        aria-controls="sugerencias-material-prestamo"
+                        aria-invalid={Boolean(errores.material)}
+                        autoComplete="off"
+                        className={`w-full rounded-lg border bg-white py-2 pl-9 pr-3 text-sm text-texto shadow-xs transition focus:outline-none focus:ring-2 focus:ring-acento-500/20 dark:bg-superficie ${
+                          errores.material
+                            ? 'border-error focus:border-error'
+                            : 'border-borde focus:border-acento-500'
+                        }`}
+                      />
+                    </div>
+                    {sugerenciasMaterialAbiertas && sugerenciasMaterial.length > 0 && (
+                      <ul
+                        id="sugerencias-material-prestamo"
+                        role="listbox"
+                        aria-label="Materiales disponibles"
+                        className="absolute left-0 right-0 top-full z-40 mt-1 max-h-60 divide-y divide-borde overflow-y-auto rounded-xl border border-borde bg-white shadow-2xl ring-1 ring-black/5 dark:bg-superficie"
+                      >
+                        {sugerenciasMaterial.map((material) => (
+                          <li key={material.id} role="option" aria-selected="false">
+                            <button
+                              type="button"
+                              onMouseDown={(evento) => evento.preventDefault()}
+                              onClick={() => seleccionarMaterial(material)}
+                              className="grid w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2.5 px-3.5 py-2.5 text-left transition-colors hover:bg-acento-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-acento-600 focus-visible:outline-offset-[-2px] dark:hover:bg-acento-500/10"
+                            >
+                              <span className="rounded-md border border-borde/40 bg-superficie-alta px-2 py-0.5 font-mono text-xs font-bold text-texto">
+                                {material.codigo_material || material.codigo_inventario}
+                              </span>
+                              <span className="min-w-0">
+                                <span className="block truncate text-sm font-semibold text-texto">
+                                  {material.nombre}
+                                </span>
+                                <span className="block text-xs text-texto-suave">
+                                  {material.unidades_disponibles ?? 0} unidades disponibles
+                                  {Number(material.resumen_instancias?.reservado) > 0
+                                    ? ` · ${material.resumen_instancias.reservado} con reservas futuras`
+                                    : ''}
+                                </span>
+                              </span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {sugerenciasMaterialAbiertas && busquedaMaterial.trim() && sugerenciasMaterial.length === 0 && (
+                      <p
+                        role="status"
+                        className="absolute left-0 right-0 top-full z-40 mt-1 rounded-xl border border-borde bg-white px-3.5 py-3 text-sm text-texto-suave shadow-xl dark:bg-superficie"
+                      >
+                        No se encontraron materiales con ese nombre o código.
+                      </p>
+                    )}
+                    {(errores.material || yaTieneMaterialPrestado) && (
+                      <p className="mt-1 text-xs text-error" role="alert">
+                        {errores.material || 'El prestatario ya tiene un ejemplar en préstamo de este material.'}
+                      </p>
+                    )}
+                    {!errores.material && !yaTieneMaterialPrestado && (
+                      <p className="mt-1 text-xs text-texto-suave">
+                        Busca por nombre o código y selecciona una opción.
+                      </p>
+                    )}
+                  </div>
+                )}
 
-                {puedeSolicitarExcepcion && (
+                {mostrarControlExcepcion && (
                   <label
-                    className={`flex cursor-pointer gap-3 rounded-xl border p-3 text-xs ${
+                    className={`flex ${Boolean(reservaSeleccionada) ? 'cursor-not-allowed opacity-90' : 'cursor-pointer'} gap-3 rounded-xl border p-3 text-xs ${
                       excepcionActiva
                         ? 'border-acento-400 bg-acento-50/70 text-acento-900 dark:border-acento-600 dark:bg-acento-500/15 dark:text-acento-200'
                         : 'border-borde bg-superficie text-texto'
@@ -931,39 +1184,53 @@ function RegistrarPrestamo() {
                   >
                     <input
                       type="checkbox"
-                      checked={formulario.esExcepcion}
-                      onChange={(evento) => actualizar('esExcepcion', evento.target.checked)}
-                      className="mt-0.5 h-4 w-4 shrink-0 rounded text-acento-600"
+                      checked={excepcionActiva}
+                      disabled={Boolean(reservaSeleccionada)}
+                      onChange={(evento) => {
+                        if (!reservaSeleccionada) {
+                          actualizar('esExcepcion', evento.target.checked)
+                        }
+                      }}
+                      className="mt-0.5 h-4 w-4 shrink-0 rounded text-acento-600 disabled:cursor-not-allowed"
                     />
                     <div>
                       <span className="block font-bold">Autorizar excepción académica</span>
                       <span className="text-texto-suave">
-                        Permite entregar el material exigiendo garantías y duplicando la deducción por daños.
+                        {reservaSeleccionada?.es_excepcion
+                          ? 'Excepción académica fijada por la reserva confirmada (bloqueada para la entrega).'
+                          : 'Permite entregar el material exigiendo garantías y duplicando la deducción por daños.'}
                       </span>
                     </div>
                   </label>
                 )}
 
-                <Campo
-                  etiqueta={reservaSeleccionada ? 'Ejemplar físico reservado' : 'Ejemplar físico disponible'}
-                  opciones={crearOpcionesInstancia(instancias, cargandoInstancias)}
-                  valor={formulario.instanciaId}
-                  onCambio={(evento) => actualizar('instanciaId', evento.target.value)}
-                  error={errores.instancia_id}
-                  ayuda={!materialSeleccionado
-                    ? 'Selecciona primero el material para listar sus unidades.'
-                    : reservaSeleccionada
-                      ? 'Ejemplar asignado exclusivamente a esta reserva.'
-                      : cargandoInstancias
-                        ? 'Consultando ejemplares disponibles…'
-                        : errorInstancias
-                          ? 'Error al consultar inventario.'
-                          : instancias.length > 0
-                            ? 'Selecciona el ejemplar físico exacto a entregar.'
-                            : 'No hay ejemplares libres para este material.'}
-                  deshabilitado={Boolean(reservaSeleccionada) || !materialSeleccionado || cargandoInstancias || instancias.length === 0}
-                  requerido
-                />
+                {!reservaSeleccionada && materialSeleccionado && !cargandoInstancias && instancias.length === 0 ? (
+                  <div
+                    role="status"
+                    className="rounded-xl border border-amber-300 bg-amber-50/80 px-3.5 py-3 text-sm text-amber-900 dark:border-amber-700/70 dark:bg-amber-500/15 dark:text-amber-200"
+                  >
+                    Este material no cuenta con ejemplares físicos disponibles en este momento.
+                  </div>
+                ) : (
+                  <Campo
+                    etiqueta={reservaSeleccionada ? 'Ejemplar físico reservado' : 'Ejemplar físico disponible'}
+                    opciones={crearOpcionesInstancia(instancias, cargandoInstancias)}
+                    valor={formulario.instanciaId}
+                    onCambio={(evento) => actualizar('instanciaId', evento.target.value)}
+                    error={errores.instancia_id}
+                    ayuda={!materialSeleccionado
+                      ? 'Selecciona primero el material para consultar sus ejemplares.'
+                      : reservaSeleccionada
+                        ? 'Ejemplar asignado exclusivamente a esta reserva.'
+                        : cargandoInstancias
+                          ? 'Consultando ejemplares disponibles…'
+                          : errorInstancias
+                            ? 'Error al consultar inventario.'
+                            : 'Selecciona el ejemplar físico exacto a entregar.'}
+                    deshabilitado={Boolean(reservaSeleccionada) || !materialSeleccionado || cargandoInstancias}
+                    requerido
+                  />
+                )}
 
                 {/* Subsección: Plazo de Entrega y Devolución integrada en la tarjeta */}
                 <div className="rounded-xl border border-borde/70 bg-superficie-alta/30 p-3.5 space-y-3 dark:bg-superficie-alta/20">
@@ -1002,21 +1269,21 @@ function RegistrarPrestamo() {
                     <span>
                       {duracionBloqueadaPorReserva
                         ? 'Fechas fijadas por la reserva confirmada.'
-                        : ayudaRangoDuracion(materialSeleccionado)}
+                        : ayudaPlazoCompacta(materialSeleccionado)}
                     </span>
                     {Number.isFinite(duracionPrestamoMinutos) && duracionPrestamoMinutos > 0 && (
                       <span className="text-xs font-bold text-texto">
-                        Duración: {formatearDuracionMinutos(duracionPrestamoMinutos)}
-                        {cruzaFinDeSemana(fechaInicioPrestamo, fechaFinPrestamo) ? ' (todos los días intermedios computan)' : ''}
+                        Duración: {formatearDuracionCompacta(duracionPrestamoMinutos)}
+                        {cruzaFinDeSemana(fechaInicioPrestamo, fechaFinPrestamo) ? ' · Días intermedios incluidos' : ''}
                       </span>
                     )}
                   </div>
                   {cruzaFinDeSemana(fechaInicioPrestamo, fechaFinPrestamo) && (
                     <div
                       role="note"
-                      className="rounded-lg border border-acento-300 bg-acento-50/70 p-2.5 text-xs text-acento-900 dark:border-acento-800 dark:bg-acento-950/40 dark:text-acento-200"
+                      className="rounded-lg border border-borde bg-superficie-alta p-2.5 text-xs text-texto"
                     >
-                      <strong>Aclaración para el trámite:</strong> Los préstamos se otorgan de lunes a viernes entre 08:00 y 18:00. La devolución pactada debe ser como máximo a las 17:30; su tolerancia llega hasta las 18:00.
+                      <strong>Atención:</strong> Lun–vie, 08:00–18:00 · devolución hasta 17:30 (+30 min de tolerancia).
                     </div>
                   )}
                   {errores.dias && <p className="text-xs font-medium text-error">{errores.dias}</p>}
@@ -1094,21 +1361,6 @@ function RegistrarPrestamo() {
                     </div>
                   </dl>
                 </div>
-              </div>
-            )}
-
-            {/* Advertencia: ejemplar con reservas programadas */}
-            {formulario.instanciaId && instanciaSeleccionada?.estado === 'reservado' && (
-              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 dark:border-amber-700 dark:bg-amber-950/30">
-                <p className="flex items-start gap-2 text-xs font-medium text-amber-800 dark:text-amber-300">
-                  <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-                  <span>
-                    Este ejemplar tiene{' '}
-                    <strong>reservas programadas a futuro</strong>. La duración del préstamo no
-                    debe solaparse con la próxima reserva confirmada. Si hay conflicto de fechas,
-                    el sistema rechazará el registro automáticamente.
-                  </span>
-                </p>
               </div>
             )}
 
@@ -1218,16 +1470,7 @@ function RegistrarPrestamo() {
                     ? 'Garantía obligatoria para préstamo excepcional'
                     : 'Garantía obligatoria para material de alto valor'}
                 </legend>
-                {garantiaReutilizada ? (
-                  <div className="rounded-lg border border-marca-300 bg-marca-50 p-3 text-xs text-marca-900 dark:border-marca-700 dark:bg-marca-950/40 dark:text-marca-200 space-y-1">
-                    <p className="font-bold">
-                      Garantía verificada en la reserva (reutilización automática)
-                    </p>
-                    <p className="text-texto-suave">
-                      Los documentos de identidad y carta de compromiso registrados en la reserva quedarán vinculados a esta entrega.
-                    </p>
-                  </div>
-                ) : (
+                {!garantiaReutilizada && (
                   <p className="text-xs text-texto-suave">
                     Adjunta ambos documentos en PDF. Se almacenarán de forma privada y solo gestión autorizada podrá descargarlos. Tamaño máximo: {TAMANO_MAXIMO_GARANTIA_MB} MB.
                   </p>
@@ -1243,6 +1486,13 @@ function RegistrarPrestamo() {
                     onCambio={(archivo) => actualizar('documentoIdentidad', archivo)}
                     error={errores.documento_identidad}
                     ayuda={`Solo se aceptan archivos PDF (.pdf), hasta ${TAMANO_MAXIMO_GARANTIA_MB} MB.`}
+                    nombreExistente="documento_identidad.pdf"
+                    enlaceExistente={
+                      reservaSeleccionada?.id && (reservaSeleccionada.garantia?.documento_identidad_disponible ?? reservaSeleccionada.garantia?.tiene_documento_identidad)
+                        ? `/api/reservas/${reservaSeleccionada.id}/garantia/documento-identidad/`
+                        : undefined
+                    }
+                    requerido={!garantiaReutilizada}
                   />
                   <SubidaDocumentoPDF
                     etiqueta={
@@ -1254,6 +1504,13 @@ function RegistrarPrestamo() {
                     onCambio={(archivo) => actualizar('compromisoResponsabilidad', archivo)}
                     error={errores.compromiso_responsabilidad}
                     ayuda={`Solo se aceptan archivos PDF (.pdf), hasta ${TAMANO_MAXIMO_GARANTIA_MB} MB.`}
+                    nombreExistente="compromiso_responsabilidad.pdf"
+                    enlaceExistente={
+                      reservaSeleccionada?.id && (reservaSeleccionada.garantia?.compromiso_responsabilidad_disponible ?? reservaSeleccionada.garantia?.tiene_compromiso_responsabilidad)
+                        ? `/api/reservas/${reservaSeleccionada.id}/garantia/compromiso/`
+                        : undefined
+                    }
+                    requerido={!garantiaReutilizada}
                     enlaceAyuda={(
                       <a
                         href={URL_FORMATO_COMPROMISO_RESPONSABILIDAD}
@@ -1282,14 +1539,6 @@ function RegistrarPrestamo() {
                 Cancelar
               </Boton>
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-                <Boton
-                  variante="secundario"
-                  tipo="button"
-                  deshabilitado={guardando}
-                  onClick={cargarMateriales}
-                >
-                  Actualizar disponibilidad
-                </Boton>
                 <Boton
                   tipo="submit"
                   cargando={guardando}

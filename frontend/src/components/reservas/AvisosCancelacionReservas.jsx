@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
-import { CalendarOff, Check } from 'lucide-react'
+import { AlertTriangle, CalendarOff, Check } from 'lucide-react'
 
 import { api } from '../../api/client'
 import { formatearFechaReserva } from '../../reservas/estadoReserva'
@@ -44,23 +44,45 @@ export default function AvisosCancelacionReservas({ onAvisoDescartado = null }) 
 
   if (avisos.length === 0) return null
 
+  const todasPorDiaNoLaborable = avisos.every((item) =>
+    (item.motivo_cancelacion || '').toLowerCase().includes('día no laborable'),
+  )
+  const todasPorMantenimiento = avisos.every((item) =>
+    (item.motivo_cancelacion || '').toLowerCase().includes('mantenimiento'),
+  )
+
+  let tituloAviso
+  if (todasPorDiaNoLaborable) {
+    tituloAviso = avisos.length === 1
+      ? 'Tu reserva fue cancelada por día no laborable'
+      : `${avisos.length} reservas fueron canceladas por días no laborables`
+  } else if (todasPorMantenimiento) {
+    tituloAviso = avisos.length === 1
+      ? 'Tu reserva fue cancelada por mantenimiento del ejemplar'
+      : `${avisos.length} reservas fueron canceladas por mantenimiento de ejemplares`
+  } else {
+    tituloAviso = avisos.length === 1
+      ? 'Tu reserva fue cancelada automáticamente'
+      : `${avisos.length} reservas fueron canceladas automáticamente`
+  }
+
+  const IconoAviso = todasPorDiaNoLaborable ? CalendarOff : AlertTriangle
+
   return (
     <section
-      aria-label="Avisos de reservas canceladas por días no laborables"
+      aria-label="Avisos de reservas canceladas automáticamente"
       className="rounded-2xl border border-amber-300 bg-amber-50/90 p-4 shadow-xs sm:p-5 dark:border-amber-700/60 dark:bg-amber-950/30"
       role="status"
       aria-live="polite"
     >
       <div className="flex items-start gap-3">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-amber-200/80 text-amber-900 dark:bg-amber-900/60 dark:text-amber-200">
-          <CalendarOff aria-hidden="true" className="size-5" />
+          <IconoAviso aria-hidden="true" className="size-5" />
         </span>
         <div className="min-w-0 flex-1 space-y-3">
           <div>
             <h3 className="text-sm font-bold text-amber-950 dark:text-amber-100">
-              {avisos.length === 1
-                ? 'Tu reserva fue cancelada por día no laborable'
-                : `${avisos.length} reservas fueron canceladas por días no laborables`}
+              {tituloAviso}
             </h3>
             <p className="mt-0.5 text-xs text-amber-900/90 dark:text-amber-200/90">
               No se aplicó ninguna penalización a tu reputación. Puedes programar una nueva fecha cuando lo necesites.

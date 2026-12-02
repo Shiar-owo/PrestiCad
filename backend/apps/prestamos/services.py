@@ -1069,7 +1069,14 @@ def registrar_prestamo(
                     "El material no está disponible para entrega.",
                     status_code=409,
                 )
-        fecha_fin_estimada = fecha_entrega + timedelta(minutes=minutos_prestamo + TOLERANCIA_RECOJO_MINUTOS)
+        duracion_efectiva_minutos = (
+            minutos_calendario_directo
+            if minutos_calendario_directo is not None
+            else minutos_prestamo
+        )
+        fecha_fin_estimada = fecha_entrega + timedelta(
+            minutes=duracion_efectiva_minutos + TOLERANCIA_RECOJO_MINUTOS
+        )
 
         if instancia_id is not None:
             reserva_solapada = Reserva.objects.filter(
@@ -1642,7 +1649,43 @@ def registrar_devolucion(
         material.estado = "disponible"
         material.save(update_fields=("estado", "updated_at"))
 
-    estado_final_instancia = "en_mantenimiento" if resultado["hay_dano"] else "disponible"
+    from apps.reservas.models import Reserva
+
+    if resultado["hay_dano"]:
+        estado_final_instancia = "en_mantenimiento"
+        if prestamo.instancia_id is not None:
+            reservas_futuras = list(
+                Reserva.objects.select_for_update().filter(
+                    instancia_id=prestamo.instancia_id,
+                    estado__in=["reservada", "en_espera"],
+                )
+            )
+            for reserva_futura in reservas_futuras:
+                reserva_futura.estado = "cancelada"
+                reserva_futura.motivo_cancelacion = (
+                    "Cancelada automáticamente porque el ejemplar asignado pasó a mantenimiento "
+                    "tras registrarse un daño en su devolución. Sin penalización de reputación."
+                )
+                reserva_futura.aviso_cancelacion_pendiente = True
+                reserva_futura.save(
+                    update_fields=[
+                        "estado",
+                        "motivo_cancelacion",
+                        "aviso_cancelacion_pendiente",
+                        "updated_at",
+                    ]
+                )
+    elif (
+        prestamo.instancia_id is not None
+        and Reserva.objects.filter(
+            instancia_id=prestamo.instancia_id,
+            estado="reservada",
+        ).exists()
+    ):
+        estado_final_instancia = "reservado"
+    else:
+        estado_final_instancia = "disponible"
+
     observaciones_instancia = (
         f"Devuelto con {resultado['dano']} en préstamo #{prestamo.id}."
         if resultado["hay_dano"]
@@ -1661,6 +1704,14 @@ def registrar_devolucion(
             error.mensaje,
             status_code=error.status_code,
         ) from error
+
+    if (
+        estado_final_instancia == "reservado"
+        and unidades_ocupadas == 0
+        and not material.instancias.filter(estado="disponible").exists()
+    ):
+        material.estado = "reservado"
+        material.save(update_fields=("estado", "updated_at"))
 
     devolucion = Devolucion.objects.create(
         prestamo=prestamo,

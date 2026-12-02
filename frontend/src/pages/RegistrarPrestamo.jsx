@@ -402,10 +402,7 @@ function RegistrarPrestamo() {
     setError('')
     try {
       const resultado = await api.get('/materiales/')
-      setMateriales(resultado.filter((material) => (
-        (material.estado === 'disponible' && Number(material.unidades_disponibles) > 0) ||
-        (material.estado === 'reservado' && Number(material.resumen_instancias?.reservado) > 0)
-      )))
+      setMateriales(Array.isArray(resultado) ? resultado : [])
     } catch {
       setError('No se pudo cargar el inventario disponible.')
     } finally {
@@ -1161,7 +1158,7 @@ function RegistrarPrestamo() {
                         role="status"
                         className="absolute left-0 right-0 top-full z-40 mt-1 rounded-xl border border-borde bg-white px-3.5 py-3 text-sm text-texto-suave shadow-xl dark:bg-superficie"
                       >
-                        No se encontraron materiales disponibles con ese nombre o código.
+                        No se encontraron materiales con ese nombre o código.
                       </p>
                     )}
                     {(errores.material || yaTieneMaterialPrestado) && (
@@ -1207,26 +1204,33 @@ function RegistrarPrestamo() {
                   </label>
                 )}
 
-                <Campo
-                  etiqueta={reservaSeleccionada ? 'Ejemplar físico reservado' : 'Ejemplar físico disponible'}
-                  opciones={crearOpcionesInstancia(instancias, cargandoInstancias)}
-                  valor={formulario.instanciaId}
-                  onCambio={(evento) => actualizar('instanciaId', evento.target.value)}
-                  error={errores.instancia_id}
-                  ayuda={!materialSeleccionado
-                    ? 'Selecciona primero el material para consultar sus ejemplares.'
-                    : reservaSeleccionada
-                      ? 'Ejemplar asignado exclusivamente a esta reserva.'
-                      : cargandoInstancias
-                        ? 'Consultando ejemplares disponibles…'
-                        : errorInstancias
-                          ? 'Error al consultar inventario.'
-                          : instancias.length > 0
-                            ? 'Selecciona el ejemplar físico exacto a entregar.'
-                            : 'No hay ejemplares libres para este material.'}
-                  deshabilitado={Boolean(reservaSeleccionada) || !materialSeleccionado || cargandoInstancias || instancias.length === 0}
-                  requerido
-                />
+                {!reservaSeleccionada && materialSeleccionado && !cargandoInstancias && instancias.length === 0 ? (
+                  <div
+                    role="status"
+                    className="rounded-xl border border-amber-300 bg-amber-50/80 px-3.5 py-3 text-sm text-amber-900 dark:border-amber-700/70 dark:bg-amber-500/15 dark:text-amber-200"
+                  >
+                    Este material no cuenta con ejemplares físicos disponibles en este momento.
+                  </div>
+                ) : (
+                  <Campo
+                    etiqueta={reservaSeleccionada ? 'Ejemplar físico reservado' : 'Ejemplar físico disponible'}
+                    opciones={crearOpcionesInstancia(instancias, cargandoInstancias)}
+                    valor={formulario.instanciaId}
+                    onCambio={(evento) => actualizar('instanciaId', evento.target.value)}
+                    error={errores.instancia_id}
+                    ayuda={!materialSeleccionado
+                      ? 'Selecciona primero el material para consultar sus ejemplares.'
+                      : reservaSeleccionada
+                        ? 'Ejemplar asignado exclusivamente a esta reserva.'
+                        : cargandoInstancias
+                          ? 'Consultando ejemplares disponibles…'
+                          : errorInstancias
+                            ? 'Error al consultar inventario.'
+                            : 'Selecciona el ejemplar físico exacto a entregar.'}
+                    deshabilitado={Boolean(reservaSeleccionada) || !materialSeleccionado || cargandoInstancias}
+                    requerido
+                  />
+                )}
 
                 {/* Subsección: Plazo de Entrega y Devolución integrada en la tarjeta */}
                 <div className="rounded-xl border border-borde/70 bg-superficie-alta/30 p-3.5 space-y-3 dark:bg-superficie-alta/20">

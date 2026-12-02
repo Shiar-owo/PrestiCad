@@ -4455,3 +4455,151 @@ class JustificacionTardanzaYBalancePuntosTestCase(TestCase):
             self.assertEqual(detalle["justificacion_tardanza"], "Autorizado por docente")
             self.assertEqual(detalle["resultado_devolucion"]["deduccion_tardanza"], 0)
 
+
+class PrestamoDirectoReservaFuturaTestCase(TestCase):
+    """Pruebas de préstamo directo sobre ejemplares con reservas futuras y su devolución."""
+
+    def setUp(self):
+        self.gestor = crear_usuario("gestor_rf@unsa.edu.pe", "52000001", rol="gestor")
+        self.prestatario_reserva = crear_usuario(
+            "prest_rf_res@unsa.edu.pe",
+            "52000002",
+            reputacion_tier="estandar",
+            reputacion_puntaje=50,
+        )
+        self.prestatario_directo = crear_usuario(
+            "prest_rf_dir@unsa.edu.pe",
+            "52000003",
+            reputacion_tier="estandar",
+            reputacion_puntaje=50,
+        )
+        self.material = crear_material(
+            codigo_material="MAT-RF-01",
+            tier_minimo_requerido="estandar",
+            tiempo_maximo_prestamo=1440 * 3,
+        )
+        self.instancia = self.material.instancias.first()
+
+    def _crear_reserva_futura(self, inicio, fin):
+        from apps.reservas.models import Reserva
+
+        self.instancia.estado = "reservado"
+        self.instancia.save(update_fields=["estado"])
+        self.material.estado = "reservado"
+        self.material.save(update_fields=["estado"])
+        return Reserva.objects.create(
+            usuario=self.prestatario_reserva,
+            material=self.material,
+            instancia=self.instancia,
+            estado="reservada",
+            fecha_inicio=inicio,
+            fecha_fin=fin,
+            justificacion="Práctica futura",
+        )
+
+    def test_prestamo_directo_sin_choque_con_reserva_futura_y_devolucion_sin_dano_conserva_reservado(self):
+        ahora = timezone.now().replace(hour=10, minute=0, second=0, microsecond=0)
+        # Asegurar día laborable (lunes-viernes)
+        while ahora.weekday() >= 5:
+            ahora += timedelta(days=1)
+        reserva = self._crear_reserva_futura(
+            ahora + timedelta(days=1),
+            ahora + timedelta(days=1, hours=2),
+        )
+
+        with patch("apps.prestamos.services.timezone.now", return_value=ahora):
+            prestamo = registrar_prestamo(
+                dni_prestatario=self.prestatario_directo.dni,
+                material_id=self.material.id,
+                instancia_id=self.instancia.id,
+                tiempo_prestamo_minutos=120,
+                checklist_inicial=[{"elemento": "Equipo", "observacion": ""}],
+                registrado_por=self.gestor,
+            )
+
+        self.instancia.refresh_from_db()
+        self.assertEqual(self.instancia.estado, "prestado")
+
+        registrar_devolucion(
+            prestamo_id=prestamo.id,
+            checklist_devolucion=[{"elemento": "Equipo", "estado": "sin_cambios", "observacion": ""}],
+            realizado_por=self.gestor,
+            fecha_devolucion=ahora + timedelta(hours=1),
+        )
+        self.instancia.refresh_from_db()
+        reserva.refresh_from_db()
+        self.assertEqual(self.instancia.estado, "reservado")
+        self.assertEqual(reserva.estado, "reservada")
+
+    def test_prestamo_directo_con_choque_en_minutos_calendario_es_rechazado(self):
+        ahora = timezone.localtime(timezone.now()).replace(hour=15, minute=0, second=0, microsecond=0)
+        while ahora.weekday() >= 4:  # lunes-jueves para que mañana sea laborable
+            ahora += timedelta(days=1)
+        self._crear_reserva_futura(
+            ahora + timedelta(hours=18),  # 09:00 del día siguiente
+            ahora + timedelta(hours=20),
+        )
+
+        with patch("apps.prestamos.services.timezone.now", return_value=ahora):
+            with self.assertRaises(PrestamoError) as ctx:
+                registrar_prestamo(
+                    dni_prestatario=self.prestatario_directo.dni,
+                    material_id=self.material.id,
+                    instancia_id=self.instancia.id,
+                    tiempo_prestamo_minutos=180,
+                    fecha_fin=ahora + timedelta(hours=20),  # 11:00 del día siguiente
+                    checklist_inicial=[{"elemento": "Equipo", "observacion": ""}],
+                    registrado_por=self.gestor,
+                )
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertEqual(ctx.exception.campo, "tiempo_prestamo")
+
+    def test_devolucion_con_dano_pasa_a_mantenimiento_y_cancela_reservas_futuras(self):
+        import io
+        from PIL import Image
+
+        ahora = timezone.localtime(timezone.now()).replace(hour=10, minute=0, second=0, microsecond=0)
+        while ahora.weekday() >= 5:
+            ahora += timedelta(days=1)
+        reserva = self._crear_reserva_futura(
+            ahora + timedelta(days=2),
+            ahora + timedelta(days=2, hours=2),
+        )
+
+        buf = io.BytesIO()
+        Image.new("RGB", (4, 4), color=(200, 30, 30)).save(buf, format="PNG")
+        img_bytes = buf.getvalue()
+
+        with patch("apps.prestamos.services.timezone.now", return_value=ahora):
+            prestamo = registrar_prestamo(
+                dni_prestatario=self.prestatario_directo.dni,
+                material_id=self.material.id,
+                instancia_id=self.instancia.id,
+                tiempo_prestamo_minutos=120,
+                checklist_inicial=[{"elemento": "Equipo", "observacion": ""}],
+                fotos_checklist=[SimpleUploadedFile("inicial.png", img_bytes, content_type="image/png")],
+                registrado_por=self.gestor,
+            )
+
+        foto_dano = SimpleUploadedFile("dano.png", img_bytes, content_type="image/png")
+        with patch.object(
+            FotoChecklist._meta.get_field("imagen"),
+            "storage",
+            _ALMACENAMIENTO_FOTOS_TEST,
+        ):
+            registrar_devolucion(
+                prestamo_id=prestamo.id,
+                checklist_devolucion=[{"elemento": "Equipo", "estado": "dano_parcial", "observacion": "Fisura"}],
+                fotos_checklist=[foto_dano],
+                realizado_por=self.gestor,
+                fecha_devolucion=ahora + timedelta(hours=1),
+            )
+
+        self.instancia.refresh_from_db()
+        reserva.refresh_from_db()
+        self.assertEqual(self.instancia.estado, "en_mantenimiento")
+        self.assertEqual(reserva.estado, "cancelada")
+        self.assertTrue(reserva.aviso_cancelacion_pendiente)
+        self.assertIn("mantenimiento", reserva.motivo_cancelacion.lower())
+
+

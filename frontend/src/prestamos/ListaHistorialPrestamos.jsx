@@ -112,6 +112,14 @@ export default function ListaHistorialPrestamos({
                   : '—'}
               </span>
             </div>
+            {prestamo.fecha_devolucion && (
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-texto-suave">Fecha devolución</span>
+                <span className="font-semibold text-texto">
+                  {new Intl.DateTimeFormat('es-PE', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(prestamo.fecha_devolucion))}
+                </span>
+              </div>
+            )}
             {balance && (
               <div
                 className={`mt-2 flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs ${

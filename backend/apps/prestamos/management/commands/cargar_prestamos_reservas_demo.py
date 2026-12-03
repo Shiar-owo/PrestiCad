@@ -53,6 +53,17 @@ HISTORIAL_PRESTAMOS = (
     ("EQ-KEY-001", "avanzado", 1, "dano_parcial"),
     ("OBJ-BAS-001", "estandar", 0, "sin_cambios"),
 )
+# (hora_entrega, min_entrega, duracion_min, ajuste_devolucion_min respecto a fecha_limite)
+# Los ajustes mantienen coherencia exacta con a_tiempo y _dias_tardanza (gracia de 30 min).
+PERFILES_TIEMPO_HISTORIAL = (
+    (9, 14, 180, -27),
+    (10, 22, 180, 226),
+    (8, 42, 240, -38),
+    (9, 15, 180, 1672),
+    (11, 8, 150, -19),
+    (9, 33, 180, 259),
+    (13, 20, 180, -37),
+)
 
 
 class Command(BaseCommand):
@@ -265,6 +276,9 @@ class Command(BaseCommand):
                 raise CommandError(f"No hay un alumno demo disponible con reputación {tier}.")
             usuarios_usados.add(usuario.pk)
             justificacion = f"[DEMO-HISTORIAL] Préstamo devuelto de {material.codigo_material}."
+            entrega, fecha_limite, duracion_min, fecha_devolucion = self._tiempos_historial_demo(
+                dias[indice], indice
+            )
             existente = Prestamo.objects.filter(
                 usuario=usuario,
                 material=material,
@@ -272,6 +286,9 @@ class Command(BaseCommand):
                 checklist_inicial__0__observacion=justificacion,
             ).first()
             if existente:
+                self._sincronizar_fechas_historial_demo(
+                    existente, entrega, fecha_limite, duracion_min, fecha_devolucion
+                )
                 self._asegurar_reporte_dano_demo(existente)
                 prestamos_historial.append((existente, material, usuario))
                 continue
@@ -281,9 +298,6 @@ class Command(BaseCommand):
             ).order_by("codigo_ejemplar").first()
             if instancia is None:
                 raise CommandError(f"El artículo {codigo} no tiene ejemplares disponibles para el historial.")
-            entrega = timezone.make_aware(datetime.combine(dias[indice], time(10 + indice, 0)))
-            fecha_limite = entrega + timedelta(hours=2)
-            fecha_devolucion = fecha_limite + timedelta(days=dias_tardanza)
             etiqueta_dano = {
                 "sin_cambios": ("sin_cambios", "Sin daños observados."),
                 "dano_parcial": ("dano_parcial", "Se registra daño parcial para revisión."),
@@ -299,7 +313,7 @@ class Command(BaseCommand):
                 registrado_por=gestor,
                 fecha_entrega=entrega,
                 fecha_limite=fecha_limite,
-                tiempo_prestamo_minutos=120,
+                tiempo_prestamo_minutos=duracion_min,
                 tiempo_prestamo_dias=1,
                 estado="devuelto",
                 checklist_inicial=[{**checklist[0], "observacion": justificacion}],
@@ -351,7 +365,7 @@ class Command(BaseCommand):
                 prestamo=prestamo,
                 justificacion=justificacion_convertida,
                 fecha_inicio=inicio,
-                fecha_fin=inicio + timedelta(hours=2),
+                fecha_fin=prestamo.fecha_limite,
                 estado="convertida_en_prestamo",
                 fecha_solicitud=inicio - timedelta(days=1),
                 fecha_confirmacion=inicio - timedelta(days=1),
@@ -397,6 +411,59 @@ class Command(BaseCommand):
             creadas_reservas += 1
 
         return creados_prestamos, creadas_reservas
+
+    @staticmethod
+    def _tiempos_historial_demo(dia_base, indice):
+        hora, minuto, duracion_min, ajuste_devolucion_min = PERFILES_TIEMPO_HISTORIAL[
+            indice % len(PERFILES_TIEMPO_HISTORIAL)
+        ]
+        dia = dia_base
+        # Si la devolución cae al día siguiente (ej. 2 días de tardanza) y el día base es viernes,
+        # desplazamos al jueves para que entrega y devolución caigan en días laborables (L-V).
+        if ajuste_devolucion_min >= 1440 and dia.weekday() == 4:
+            dia = dia - timedelta(days=1)
+        entrega = timezone.make_aware(datetime.combine(dia, time(hora, minuto)))
+        fecha_limite = entrega + timedelta(minutes=duracion_min)
+        fecha_devolucion = fecha_limite + timedelta(minutes=ajuste_devolucion_min)
+        return entrega, fecha_limite, duracion_min, fecha_devolucion
+
+    @staticmethod
+    def _sincronizar_fechas_historial_demo(
+        prestamo, entrega, fecha_limite, duracion_min, fecha_devolucion
+    ):
+        campos_prestamo = []
+        if prestamo.fecha_entrega != entrega:
+            prestamo.fecha_entrega = entrega
+            campos_prestamo.append("fecha_entrega")
+        if prestamo.fecha_limite != fecha_limite:
+            prestamo.fecha_limite = fecha_limite
+            campos_prestamo.append("fecha_limite")
+        if prestamo.tiempo_prestamo_minutos != duracion_min:
+            prestamo.tiempo_prestamo_minutos = duracion_min
+            campos_prestamo.append("tiempo_prestamo_minutos")
+        if campos_prestamo:
+            prestamo.save(update_fields=campos_prestamo)
+
+        devolucion = Devolucion.objects.filter(prestamo=prestamo).first()
+        if devolucion and devolucion.fecha_devolucion != fecha_devolucion:
+            devolucion.fecha_devolucion = fecha_devolucion
+            devolucion.save(update_fields=("fecha_devolucion",))
+
+        reserva = Reserva.objects.filter(prestamo=prestamo).first()
+        if reserva and (reserva.fecha_inicio != entrega or reserva.fecha_fin != fecha_limite):
+            reserva.fecha_inicio = entrega
+            reserva.fecha_fin = fecha_limite
+            reserva.fecha_limite_recojo = entrega + timedelta(minutes=30)
+            reserva.fecha_recojo = entrega
+            reserva.save(
+                update_fields=(
+                    "fecha_inicio",
+                    "fecha_fin",
+                    "fecha_limite_recojo",
+                    "fecha_recojo",
+                    "updated_at",
+                )
+            )
 
     @staticmethod
     def _proximo_dia_laborable():

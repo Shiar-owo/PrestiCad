@@ -158,6 +158,7 @@ class PrestamoConsultaSerializer(serializers.ModelSerializer):
     )
     codigo_ejemplar = serializers.SerializerMethodField()
     estado = serializers.CharField(source="estado_consulta", read_only=True)
+    fecha_devolucion = serializers.SerializerMethodField()
     balance_puntos = serializers.SerializerMethodField()
 
     class Meta:
@@ -170,6 +171,7 @@ class PrestamoConsultaSerializer(serializers.ModelSerializer):
             "codigo_ejemplar",
             "fecha_entrega",
             "fecha_limite",
+            "fecha_devolucion",
             "tiempo_prestamo_minutos",
             "tiempo_prestamo_dias",
             "estado",
@@ -180,6 +182,12 @@ class PrestamoConsultaSerializer(serializers.ModelSerializer):
 
     def get_codigo_ejemplar(self, prestamo):
         return prestamo.instancia.codigo_ejemplar if prestamo.instancia_id else None
+
+    def get_fecha_devolucion(self, prestamo):
+        try:
+            return prestamo.devolucion.fecha_devolucion
+        except Devolucion.DoesNotExist:
+            return None
 
     def get_balance_puntos(self, prestamo):
         return _extraer_balance_puntos(prestamo)
@@ -194,6 +202,7 @@ class PrestamoHistorialSerializer(serializers.ModelSerializer):
     material_codigo = serializers.SerializerMethodField()
     codigo_ejemplar = serializers.SerializerMethodField()
     estado = serializers.CharField(source="estado_consulta", read_only=True)
+    fecha_devolucion = serializers.SerializerMethodField()
     balance_puntos = serializers.SerializerMethodField()
     material_snapshot = serializers.SerializerMethodField()
     instancia_snapshot = serializers.SerializerMethodField()
@@ -211,6 +220,7 @@ class PrestamoHistorialSerializer(serializers.ModelSerializer):
             "codigo_ejemplar",
             "fecha_entrega",
             "fecha_limite",
+            "fecha_devolucion",
             "tiempo_prestamo_minutos",
             "tiempo_prestamo_dias",
             "estado",
@@ -223,6 +233,12 @@ class PrestamoHistorialSerializer(serializers.ModelSerializer):
 
     def get_prestatario_nombre(self, obj):
         return f"{obj.usuario.nombre} {obj.usuario.apellido}".strip()
+
+    def get_fecha_devolucion(self, obj):
+        try:
+            return obj.devolucion.fecha_devolucion
+        except Devolucion.DoesNotExist:
+            return None
 
     def get_balance_puntos(self, obj):
         return _extraer_balance_puntos(obj)

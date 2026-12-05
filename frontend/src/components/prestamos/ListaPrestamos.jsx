@@ -125,6 +125,14 @@ export default function ListaPrestamos({
                         : '—'}
                     </dd>
                   </div>
+                  {prestamo.fecha_devolucion && (
+                    <div className="sm:col-span-2 rounded-xl bg-marca-50 p-3 dark:bg-marca-500/10">
+                      <dt className="text-xs font-semibold text-marca-800 dark:text-marca-300">Fecha de devolución</dt>
+                      <dd className="mt-1 text-sm font-semibold text-marca-900 dark:text-marca-200">
+                        {new Intl.DateTimeFormat('es-PE', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(prestamo.fecha_devolucion))}
+                      </dd>
+                    </div>
+                  )}
                   {balance && (
                     <div
                       className={`sm:col-span-2 flex items-center justify-between gap-2 rounded-xl border p-3 ${

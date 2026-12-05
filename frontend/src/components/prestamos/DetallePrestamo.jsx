@@ -304,14 +304,16 @@ export default function DetallePrestamo({
                       <BadgeEstado estado={estado} texto={textoEstadoPrestamo({ es_excepcion: esExcepcion }, estado)} className="text-[11px]" />
                     </span>
                   </td>
-                  {esExcepcion && (
-                    <td className="w-1/4 p-2">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-texto-suave block mb-0.5">
-                        Tipo
-                      </span>
-                      <span className="text-lg font-bold text-texto">Excepción académica</span>
-                    </td>
-                  )}
+                  <td className="w-1/4 p-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-texto-suave block mb-0.5">
+                      Fecha devolución
+                    </span>
+                    <span className="text-lg font-bold text-texto">
+                      {detalle.fecha_devolucion
+                        ? mostrarFecha(detalle.fecha_devolucion)
+                        : 'Pendiente'}
+                    </span>
+                  </td>
                   <td className="w-1/4 p-2">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-texto-suave block mb-0.5">
                       Entregado por
@@ -331,6 +333,16 @@ export default function DetallePrestamo({
                     </span>
                   </td>
                 </tr>
+                {esExcepcion && (
+                  <tr className="border-b border-borde/50 last:border-0">
+                    <td className="p-2" colSpan={4}>
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-texto-suave block mb-0.5">
+                        Modalidad
+                      </span>
+                      <span className="text-base font-bold text-texto">Excepción académica</span>
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </section>
